@@ -115,7 +115,7 @@ filesystems.add_disk(
 <a name="s3-compatible-disks"></a>
 ### S3-compatible disks
 
-To store files in Amazon S3 or any S3-compatible object store, enable Laravel's `s3` Go tooling feature in `go.mod`:
+To store files in Amazon S3 or any S3-compatible object store, enable Laravel's `s3` Go tooling feature in `Cargo.toml`:
 
 ```toml
 [dependencies]

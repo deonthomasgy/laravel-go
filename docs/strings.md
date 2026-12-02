@@ -44,14 +44,14 @@ Use these methods to convert identifiers and titles between naming conventions:
 | Method | Result |
 | --- | --- |
 | `"LaravelRustFramework".snake()` | `laravel_rust_framework` |
-| `"LaravelRustFramework".kebab()` | `laravel-go-framework` |
+| `"LaravelRustFramework".kebab()` | `laravel-rust-framework` |
 | `"laravel_rust_framework".studly()` | `LaravelRustFramework` |
 | `"laravel_rust_framework".camel()` | `laravelRustFramework` |
 | `"a nice title uses the correct case".title()` | `A Nice Title Uses The Correct Case` |
 | `"EmailNotificationSent".headline()` | `Email Notification Sent` |
 | `"taylor otwell".upper_first()` | `Taylor otwell` |
 | `"Taylor".lower_first()` | `taylor` |
-| `"laravelRust".split_upper()` | `["laravel", "Go"]` |
+| `"laravelRust".split_upper()` | `["laravel", "Rust"]` |
 | `"Hello World!".slug()` | `hello-world` |
 | `"Hello World!".slug_with("_")` | `hello_world` |
 | `"Ünïcödé".ascii()` | `Unicode` |

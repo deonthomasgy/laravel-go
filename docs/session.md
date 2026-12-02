@@ -109,7 +109,7 @@ fn session(env: &Env) -> Session {
 <a name="redis-sessions"></a>
 ### Redis sessions
 
-To store sessions in Redis, add Laravel's `redis` Go tooling feature to `laravel-go` in your `go.mod`:
+To store sessions in Redis, add Laravel's `redis` Go tooling feature to `laravel-rust` in your `Cargo.toml`:
 
 ```toml
 [dependencies]

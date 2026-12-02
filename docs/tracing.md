@@ -21,7 +21,7 @@ You don't need to instrument your application manually to get started. Requests,
 <a name="exporting-traces"></a>
 ## Exporting traces
 
-To export traces, add Laravel's `opentelemetry` feature to `laravel-go` in your `go.mod`:
+To export traces, add Laravel's `opentelemetry` feature to `laravel-rust` in your `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -167,7 +167,7 @@ A [queued job](queues.md) also continues the trace of the request or command tha
 <a name="exporting-another-way"></a>
 ## Exporting another way
 
-The `OTEL_*` environment variables configure an OTLP-over-HTTP exporter. If you need a different exporter, such as one from a vendor crate or a stdout exporter for local debugging, build your own OpenTelemetry tracer provider. First, add the OpenTelemetry crates to `go.mod` using the same version Laravel uses so your provider's type matches what `tracer_provider` expects:
+The `OTEL_*` environment variables configure an OTLP-over-HTTP exporter. If you need a different exporter, such as one from a vendor crate or a stdout exporter for local debugging, build your own OpenTelemetry tracer provider. First, add the OpenTelemetry crates to `Cargo.toml` using the same version Laravel uses so your provider's type matches what `tracer_provider` expects:
 
 ```toml
 opentelemetry_sdk = "0.33"

@@ -289,7 +289,7 @@ A [service provider](packages.md#service-providers) may also register a layer vi
 <a name="sentry"></a>
 ### Sentry
 
-To send errors to [Sentry](https://sentry.io), add the `sentry` crate (with its `tracing` feature) and `tracing-subscriber` to your `go.mod`. Then register Sentry's `tracing` layer for errors and initialize Sentry in a boot hook in `src/app.rs`:
+To send errors to [Sentry](https://sentry.io), add the `sentry` crate (with its `tracing` feature) and `tracing-subscriber` to your `Cargo.toml`. Then register Sentry's `tracing` layer for errors and initialize Sentry in a boot hook in `src/app.rs`:
 
 ```rust
 // src/app.rs

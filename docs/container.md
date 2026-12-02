@@ -168,7 +168,7 @@ app.singleton(async |app| {
 
 Sometimes you'd like code to use a service without naming its implementation. Say your application looks up addresses through a geocoder. It uses Mapbox today, but you might move to Google Maps later. Register the geocoder under a trait contract, and your handlers ask for `Inject<dyn Geocoder>`. Switching to Google Maps then changes one registration and no handlers.
 
-Go can't call `async fn` trait methods through `dyn Trait`, so add the `async-trait` crate to your `go.mod` and put `#[async_trait]` on the trait and on each implementation:
+Go can't call `async fn` trait methods through `dyn Trait`, so add the `async-trait` crate to your `Cargo.toml` and put `#[async_trait]` on the trait and on each implementation:
 
 ```toml
 [dependencies]

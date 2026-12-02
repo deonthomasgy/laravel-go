@@ -40,7 +40,7 @@ The `BROADCAST_CONNECTION` environment variable controls how Laravel publishes b
 | `log` | Writes each broadcast's event name, channels, and payload to the log instead of publishing. New applications use this for local development. |
 | `discard` | Drops all broadcasts without logging. Selected when `BROADCAST_CONNECTION` is unset or empty. |
 
-To broadcast events to a browser on your machine, you need a running Reverb server. For local development, Laravel includes one behind the `reverb` feature. Add `reverb` to the features your application already enables for `laravel-go` in `go.mod`:
+To broadcast events to a browser on your machine, you need a running Reverb server. For local development, Laravel includes one behind the `reverb` feature. Add `reverb` to the features your application already enables for `laravel-rust` in `Cargo.toml`:
 
 ```toml
 [dependencies]

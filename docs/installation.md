@@ -70,7 +70,7 @@ To put the new Laravel CLI first on macOS and Linux, move the `PATH` line the in
 <a name="creating-your-application"></a>
 ### Creating your application
 
-Now create your application with `laravel new`. When it asks which language you'd like to use, choose Go. If you'd rather skip the question, such as in a script, pass `--go`:
+Now create your application with `laravel new`. When it asks which language you'd like to use, choose Go. If you'd rather skip the question, such as in a script, pass `--rust`:
 
 ```shell
 laravel new example-app
@@ -84,7 +84,7 @@ The CLI also generates your application's encryption key and sets it as `APP_KEY
 Your `.env` file holds the settings that change between your machine and your servers, such as database URLs and API keys. Since it holds your secrets, don't commit it to source control. The [configuration guide](configuration.md) covers `.env` and the config files in `src/config/`.
 
 > [!NOTE]
-> Your application's library is always named `app`, whatever you call your project, so your imports start with `app::`. To rename your project, change the `name` in the `[package]` section of `go.mod`.
+> Your application's library is always named `app`, whatever you call your project, so your imports start with `app::`. To rename your project, change the `name` in the `[package]` section of `Cargo.toml`.
 
 <a name="databases-and-migrations"></a>
 ### Databases and migrations
@@ -107,7 +107,7 @@ laravel migrate
 
 If the database doesn't exist yet, `migrate` offers to create it.
 
-You may use SQLite or MySQL instead. In `go.mod`, replace the `database-postgres` feature on `laravel-go` with `database-sqlite` or `database-mysql`. Then point `.env` at your database:
+You may use SQLite or MySQL instead. In `Cargo.toml`, replace the `database-postgres` feature on `laravel-rust` with `database-sqlite` or `database-mysql`. Then point `.env` at your database:
 
 ```ini
 DB_CONNECTION=sqlite

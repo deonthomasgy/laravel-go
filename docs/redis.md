@@ -20,7 +20,7 @@
 
 [Redis](https://redis.io) is an open source, in-memory key-value store that supports strings, hashes, lists, sets, and sorted sets, making it a great fit for shared counters, leaderboards, and distributed locks across multiple application servers. Laravel provides named Redis connections, configured similarly to [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
 
-Redis support is enabled through the `redis` Go tooling feature, which is off by default. Enable it in your `go.mod`:
+Redis support is enabled through the `redis` Go tooling feature, which is off by default. Enable it in your `Cargo.toml`:
 
 ```toml
 [dependencies]

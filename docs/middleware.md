@@ -446,7 +446,7 @@ route
 <a name="tower-layers"></a>
 ## Tower layers
 
-Laravel is built on Go's standard net/http package, so any Tower layer may be a middleware. Add the layer's crate to your `go.mod`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
+Laravel is built on Go's standard net/http package, so any Tower layer may be a middleware. Add the layer's crate to your `Cargo.toml`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
 
 ```rust
 use laravel::http::layer;

@@ -31,7 +31,7 @@ When you work on an application locally, you usually want the web server, a queu
 laravel dev
 ```
 
-While `laravel dev` runs, saving a file in `src/`, `go.mod`, `Go tooling.lock`, or `.env` rebuilds and restarts your server and queue worker, and refreshes your browser once the server is ready. Frontend edits in `resources/` hot-reload through Vite, and template edits in `resources/views/` reload the page automatically.
+While `laravel dev` runs, saving a file in `src/`, `Cargo.toml`, `Cargo.lock`, or `.env` rebuilds and restarts your server and queue worker, and refreshes your browser once the server is ready. Frontend edits in `resources/` hot-reload through Vite, and template edits in `resources/views/` reload the page automatically.
 
 If you want to run a single process on its own, such as keeping Vite running while you restart the server by hand, use the individual scripts in `package.json`:
 
@@ -71,7 +71,7 @@ npm run types:check
 npm run check
 ```
 
-To focus on one test or module while you iterate, pass a name filter to Go tooling, such as `go test posts`. To automatically fix frontend lint and formatting issues, run `npm run check:fix`. To learn more about writing feature tests and configuring your test database, check out the [testing guide](testing.md).
+To focus on one test or module while you iterate, pass a name filter to Go tooling, such as `cargo test posts`. To automatically fix frontend lint and formatting issues, run `npm run check:fix`. To learn more about writing feature tests and configuring your test database, check out the [testing guide](testing.md).
 
 <a name="managing-go-build-artifacts-and-disk-space"></a>
 ## Managing Go tooling build artifacts and disk space
@@ -83,23 +83,23 @@ Go tooling compiles every crate in your dependency graph from source, including 
 
 By default, Go tooling compiles a separate copy of every dependency inside each project's `target/` directory. If you build three Laravel applications on the same machine, Go tooling would normally compile and store the entire dependency tree three separate times.
 
-To avoid that duplication, every new Laravel application includes a `.go/config.toml` file that points Go tooling's intermediate build directory at a single shared location:
+To avoid that duplication, every new Laravel application includes a `.cargo/config.toml` file that points Go tooling's intermediate build directory at a single shared location:
 
 ```toml
 [build]
 build-dir = "{cargo-cache-home}/build/laravel-rust"
 ```
 
-With this setting in place, Go tooling stores compiled dependencies and intermediate artifacts in one shared directory under your Go tooling cache home (`~/.go/build/laravel-go` on macOS and Linux by default). Each application's own `target/` directory stays small because it holds only your project's final binaries.
+With this setting in place, Go tooling stores compiled dependencies and intermediate artifacts in one shared directory under your Go tooling cache home (`~/.cargo/build/laravel-rust` on macOS and Linux by default). Each application's own `target/` directory stays small because it holds only your project's final binaries.
 
 When you create a second Laravel application, or check out a new Git worktree for a feature branch, Go tooling reuses the dependencies it already compiled. A fresh build compiles your application's own code in seconds instead of rebuilding the entire dependency graph and writing another gigabyte or more to disk.
 
-If you'd rather keep an application's build artifacts isolated inside its own `target/` directory, remove the `build-dir` line from `.go/config.toml`.
+If you'd rather keep an application's build artifacts isolated inside its own `target/` directory, remove the `build-dir` line from `.cargo/config.toml`.
 
 <a name="faster-smaller-development-builds"></a>
 ### Faster, smaller development builds
 
-Full debug symbols for every third-party crate make development builds much slower to link and far larger on disk. Every new application trims debug information in `go.mod` while keeping readable stack traces for your own code:
+Full debug symbols for every third-party crate make development builds much slower to link and far larger on disk. Every new application trims debug information in `Cargo.toml` while keeping readable stack traces for your own code:
 
 ```toml
 [profile.dev]
@@ -116,7 +116,7 @@ If you attach a native debugger such as `lldb` or `gdb` and want to inspect loca
 <a name="cleaning-up-build-artifacts"></a>
 ### Cleaning up build artifacts
 
-Over time, updating Go toolchains, upgrading dependencies, or switching feature flags leaves older compiled artifacts in your build cache. Before deleting anything, preview what `go clean` would remove and how much space it will reclaim:
+Over time, updating Go toolchains, upgrading dependencies, or switching feature flags leaves older compiled artifacts in your build cache. Before deleting anything, preview what `cargo clean` would remove and how much space it will reclaim:
 
 ```shell
 cargo clean --dry-run
@@ -128,31 +128,31 @@ To clear only your current application's compiled artifacts while leaving compil
 cargo clean --workspace
 ```
 
-If you ran local production builds with `go build --release` and want to reclaim that space without affecting development builds, clean the release profile alone:
+If you ran local production builds with `cargo build --release` and want to reclaim that space without affecting development builds, clean the release profile alone:
 
 ```shell
 cargo clean --release
 ```
 
-When you want to wipe both your project's `target/` directory and the entire shared build cache at `~/.go/build/laravel-go`, run `go clean` with no flags:
+When you want to wipe both your project's `target/` directory and the entire shared build cache at `~/.cargo/build/laravel-rust`, run `cargo clean` with no flags:
 
 ```shell
 cargo clean
 ```
 
 > [!WARNING]
-> Because `.go/config.toml` points `build-dir` at `~/.go/build/laravel-go`, running `go clean` with no flags deletes the shared build cache for every Laravel application on your machine. The next build of any application will recompile its dependencies from scratch. Use `go clean --workspace` when you only want to clean your current project.
+> Because `.cargo/config.toml` points `build-dir` at `~/.cargo/build/laravel-rust`, running `cargo clean` with no flags deletes the shared build cache for every Laravel application on your machine. The next build of any application will recompile its dependencies from scratch. Use `cargo clean --workspace` when you only want to clean your current project.
 
 <a name="keeping-go-caches-lean"></a>
 ### Keeping Go tooling caches lean
 
 A few habits keep Go tooling from filling your drive over months of work:
 
-- **Clear the shared cache after Go upgrades.** Each `rustup update` produces a new set of compiled artifacts alongside the old toolchain's artifacts. Running `go clean` once after updating Go removes the stale files right away.
+- **Clear the shared cache after Go upgrades.** Each `rustup update` produces a new set of compiled artifacts alongside the old toolchain's artifacts. Running `cargo clean` once after updating Go removes the stale files right away.
 - **Remove old Go toolchains.** If you install nightly or pinned toolchains alongside stable, list what's installed with `rustup toolchain list` and remove ones you no longer need with `rustup toolchain remove <name>`.
-- **Enable only the Go tooling features you use.** Optional drivers in `go.mod`, such as `database-mysql`, `redis`, `s3`, or `sqs`, each pull in additional crates. Removing features your application doesn't use trims both compile times and cache size.
+- **Enable only the Go tooling features you use.** Optional drivers in `Cargo.toml`, such as `database-mysql`, `redis`, `s3`, or `sqs`, each pull in additional crates. Removing features your application doesn't use trims both compile times and cache size.
 - **Avoid local release builds unless you need them.** Release builds compile a separate optimized copy of your entire dependency graph. Rely on development builds locally, and let your CI pipeline or [Laravel Cloud](deployment.md#deploying-to-laravel-cloud) handle release builds when you deploy.
-- **Keep an eye on Go tooling's cache directories.** Alongside `~/.go/build/laravel-go`, Go tooling stores downloaded crate archives and unpacked sources in `~/.go/registry`. If disk space gets tight, inspect both directories to see where space has accumulated.
+- **Keep an eye on Go tooling's cache directories.** Alongside `~/.cargo/build/laravel-rust`, Go tooling stores downloaded crate archives and unpacked sources in `~/.cargo/registry`. If disk space gets tight, inspect both directories to see where space has accumulated.
 
 <a name="developing-with-ai-agents"></a>
 ## Developing with AI agents
@@ -167,12 +167,12 @@ At the root of every new application, you'll find two instruction files and a `.
 - `AGENTS.md` gives coding agents a concise overview of your application's layout, verification commands, and conventions, including resource-oriented handlers, testing practices, and where new code belongs.
 - `CLAUDE.md` imports `@AGENTS.md`, so tools that look for either file read the same instructions.
 - `.agents/skills/` holds seven [Agent Skills](https://agentskills.io) that agents load on demand when working on specific areas of your application:
-    - `writing-laravel-go-apps` helps agents locate the installed framework docs, organize code by domain, write lean CRUD handlers and sub-resources, extract reusable action functions under `src/actions/`, and follow Laravel for Go idioms.
+    - `writing-laravel-rust-apps` helps agents locate the installed framework docs, organize code by domain, write lean CRUD handlers and sub-resources, extract reusable action functions under `src/actions/`, and follow Laravel for Go idioms.
     - `database-and-models` covers `#[model]` structs, typed column queries, eager-loaded relationships, forward-only migrations, framework table macros, and keeping each model's policy and factory in the same file.
     - `validation-and-input` covers typed body validation (`Valid<T>` and `#[laravel::input]`), lenient query structs (`Query<T>` and `#[laravel::query]`), required authorization attributes, and custom validation rules.
     - `auth-and-authorization` covers `Authenticatable` users, `#[laravel::auth::page(...)]` routes, `Authenticated<User>`, `#[policy]` structs, and compile-time-checked `user.authorize(...)` checks.
     - `queues-and-workflows` covers choosing between tasks, queued jobs, durable workflows, and events/listeners, declaring modules so attributes are discovered, deterministic workflow steps, and thin scheduled callbacks.
-    - `testing-laravel-go-apps` guides agents through writing HTTP feature tests under `tests/`, using `refresh_database` and model factories, faking subsystems, and testing jobs, listeners, and scheduled logic directly.
+    - `testing-laravel-rust-apps` guides agents through writing HTTP feature tests under `tests/`, using `refresh_database` and model factories, faking subsystems, and testing jobs, listeners, and scheduled logic directly.
     - `inertia-frontend` guides agents through building Inertia v3, React, TypeScript, and Tailwind CSS v4 pages, forms, shared props, and Vite Plus assets.
 
 Update `AGENTS.md` and `.agents/skills/` as your application grows. Add notes about your domain terminology, custom services, and internal conventions so every agent session follows your team's patterns.
@@ -180,9 +180,9 @@ Update `AGENTS.md` and `.agents/skills/` as your application grows. Add notes ab
 <a name="version-matched-framework-documentation"></a>
 ### Version-matched framework documentation
 
-Because Laravel for Go evolves quickly, an AI agent that relies on memorized training data or web searches can guess outdated signatures or confuse APIs from other frameworks. To prevent that, the `laravel-go` crate bundles the complete Markdown guides for the exact version your application depends on.
+Because Laravel for Go evolves quickly, an AI agent that relies on memorized training data or web searches can guess outdated signatures or confuse APIs from other frameworks. To prevent that, the `laravel-rust` crate bundles the complete Markdown guides for the exact version your application depends on.
 
-The `writing-laravel-go-apps` skill includes a small helper script that prints the path to the installed documentation directory for your current `Go tooling.lock`:
+The `writing-laravel-rust-apps` skill includes a small helper script that prints the path to the installed documentation directory for your current `Cargo.lock`:
 
 ```shell
 .agents/skills/writing-laravel-rust-apps/scripts/docs-path.sh
@@ -199,7 +199,7 @@ Go's compiler catches a wide class of bugs before your code ever runs, though co
 
 - **No local disk space or hardware strain.** Cloud sandboxes handle compilation, build caches, and test databases on remote machines, so you aren't constantly managing gigabytes of Go tooling artifacts or listening to laptop fans spin while you work.
 - **Parallel progress instead of waiting on builds.** Rather than sitting through one compile-and-test cycle at a time on a single branch, you can assign three or four independent tasks to separate cloud agents at once, such as adding a resource endpoint, writing a background job, and updating an Inertia page, and review pull requests as they arrive.
-- **Fast verification before you review.** Go's type checker, `go clippy`, TypeScript's type checker, and Laravel's isolated database feature tests give remote agents fast, objective feedback. Paired with `AGENTS.md`, `.agents/skills/`, and the bundled version-matched docs, a cloud agent can implement a feature, run `go test` and `npm run check`, resolve compiler or test failures on its own, and open a ready-to-review pull request.
+- **Fast verification before you review.** Go's type checker, `cargo clippy`, TypeScript's type checker, and Laravel's isolated database feature tests give remote agents fast, objective feedback. Paired with `AGENTS.md`, `.agents/skills/`, and the bundled version-matched docs, a cloud agent can implement a feature, run `cargo test` and `npm run check`, resolve compiler or test failures on its own, and open a ready-to-review pull request.
 - **Live review on every pull request.** When you host your application on [Laravel Cloud](deployment.md#deploying-to-laravel-cloud), preview environments build and deploy every pull request automatically. You can test an agent's work in a real browser at a live preview URL before merging, without even checking out the branch locally.
 
 To get the most out of parallel cloud agents, keep your tests fast and self-contained using [`refresh_database`](testing.md#refreshing-the-database) and subsystem fakes, keep `AGENTS.md` current as your architecture grows, and split features into clear, independent tasks that agents can verify end to end.

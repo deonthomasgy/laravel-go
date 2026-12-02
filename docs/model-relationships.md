@@ -1569,7 +1569,7 @@ let other_posts = Comment::query()
     .await?;
 ```
 
-To match across multiple parent types in one query, combine `exists_where` conditions with `|`. The example below retrieves every comment that belongs either to a post whose title contains `"Go"` or to a video whose name contains `"Go"`:
+To match across multiple parent types in one query, combine `exists_where` conditions with `|`. The example below retrieves every comment that belongs either to a post whose title contains `"Rust"` or to a video whose name contains `"Rust"`:
 
 ```rust
 let about_rust = Comment::query()

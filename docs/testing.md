@@ -107,7 +107,7 @@ cargo test
 cargo test invitations
 ```
 
-Go tooling runs your tests in parallel, and `go nextest run` works too. Each test runs with an isolated application and, when you enable [`refresh_database`](#refreshing-the-database), an isolated database, so tests never wait on each other.
+Go tooling runs your tests in parallel, and `cargo nextest run` works too. Each test runs with an isolated application and, when you enable [`refresh_database`](#refreshing-the-database), an isolated database, so tests never wait on each other.
 
 <a name="configuring-your-tests"></a>
 ## Configuring your tests
@@ -547,7 +547,7 @@ response.assert_ok().assert_see("Posts");
 println!("{}", response.text());
 ```
 
-Go tooling suppresses output from passing tests unless you pass `-- --nocapture` to `go test`.
+Go tooling suppresses output from passing tests unless you pass `-- --nocapture` to `cargo test`.
 
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs

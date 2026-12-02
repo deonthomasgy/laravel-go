@@ -21,7 +21,7 @@ The documentation covers every topic in the Laravel reference navigation. Subsys
 
 ### Reference examples
 
-Every copied reference example is tracked in [`docs/examples.manifest.json`](docs/examples.manifest.json). The manifest records the source page, example index, language, size, and checksum for all examples. Rebuild and apply the manifest with:
+Every copied reference example is tracked in [`docs/examples.manifest.json`](docs/examples.manifest.json). The manifest records the source page, example index, kind, language, size, and checksum for all fenced and inline examples. Rebuild and apply the manifest with:
 
 ```bash
 python3 scripts/build-example-manifest.py
@@ -34,7 +34,13 @@ Verify that the checked-in documentation still matches the manifest without chan
 python3 scripts/sync-reference-examples.py --check
 ```
 
-Fenced code examples are copied byte-for-byte from the upstream Laravel reference documentation. Only surrounding prose is adapted for Laravel Go.
+Run the independent second-pass verification against both the upstream source and the generated documentation:
+
+```bash
+python3 scripts/verify-reference-examples.py
+```
+
+Fenced code examples are copied byte-for-byte from the upstream Laravel reference documentation. Inline examples are also preserved verbatim, except for the HTML entities needed to prevent VitePress from interpreting template braces as Vue expressions. Only surrounding prose is adapted for Laravel Go.
 
 ## Requirements
 

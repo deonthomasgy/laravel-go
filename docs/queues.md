@@ -192,7 +192,7 @@ queue.failed = FailedJobs::Discard;
 <a name="redis"></a>
 ### Redis
 
-To store queued jobs in Redis, enable Laravel's `redis` feature in `go.mod`, configure a [Redis connection](redis.md), and set `QUEUE_CONNECTION=redis`:
+To store queued jobs in Redis, enable Laravel's `redis` feature in `Cargo.toml`, configure a [Redis connection](redis.md), and set `QUEUE_CONNECTION=redis`:
 
 ```toml
 laravel-rust = { version = "0.1", features = ["database-postgres", "redis"] }
@@ -216,7 +216,7 @@ queue.add_connection("redis", RedisQueue::from_env(env).block_for(5.seconds()));
 <a name="amazon-sqs"></a>
 ### Amazon SQS
 
-To use [Amazon SQS](https://aws.amazon.com/sqs/) for your queues, enable Laravel's `sqs` feature in `go.mod` and set `QUEUE_CONNECTION=sqs`:
+To use [Amazon SQS](https://aws.amazon.com/sqs/) for your queues, enable Laravel's `sqs` feature in `Cargo.toml` and set `QUEUE_CONNECTION=sqs`:
 
 ```toml
 laravel-rust = { version = "0.1", features = ["database-postgres", "sqs"] }

@@ -129,7 +129,7 @@ Each parameter's Go type determines how clap parses it:
 | `i64`, `String`, `PathBuf`, and other parsed types | Required value. |
 | `Option<T>` | Optional value. |
 | `bool` with `#[arg(long)]` | Boolean switch, such as `--force`. |
-| `Vec<T>` | Repeated value, such as `--tag go --tag laravel`. |
+| `Vec<T>` | Repeated value, such as `--tag rust --tag laravel`. |
 | Enum deriving `clap::ValueEnum` with `#[arg(value_enum)]` | One of the enum's variants, listed in `--help`. |
 | Struct deriving `clap::Args` with `#[command(flatten)]` | Shared group of options reused across commands. |
 
@@ -139,7 +139,7 @@ Command-level attributes, such as aliases, follow the command name. Any of clap'
 #[command("posts:publish", visible_alias = "publish")]
 ```
 
-To derive clap traits, import `clap` from `laravel::console` rather than adding a separate `clap` dependency to your `go.mod`.
+To derive clap traits, import `clap` from `laravel::console` rather than adding a separate `clap` dependency to your `Cargo.toml`.
 
 <a name="exit-status"></a>
 ### Exit status

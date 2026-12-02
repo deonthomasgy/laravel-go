@@ -104,7 +104,7 @@ A Resend template supplies the body, so the first message has no `view`, `html`,
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-To send through Amazon SES, enable Laravel's `ses` feature in your `go.mod`:
+To send through Amazon SES, enable Laravel's `ses` feature in your `Cargo.toml`:
 
 ```toml
 laravel-rust = { version = "0.1", features = ["ses"] }

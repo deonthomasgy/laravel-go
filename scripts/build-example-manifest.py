@@ -32,6 +32,7 @@ AVAILABLE = {
 }
 
 CODE_BLOCK = re.compile(r"(```[^\n]*\n.*?```)", re.DOTALL)
+INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 
 
 def checksum(value: str) -> str:
@@ -42,6 +43,14 @@ def language(block: str) -> str:
     first_line = block.splitlines()[0]
     language_name = first_line[3:].strip().split()[0] if first_line[3:].strip() else "text"
     return language_name
+
+
+def inline_examples(source: str) -> list[str]:
+    examples = []
+    for index, part in enumerate(CODE_BLOCK.split(source)):
+        if index % 2 == 0:
+            examples.extend(INLINE_CODE.findall(part))
+    return examples
 
 
 def main() -> int:
@@ -77,6 +86,7 @@ def main() -> int:
         for index, block in enumerate(blocks, start=1):
             examples.append(
                 {
+                    "kind": "fenced",
                     "index": index,
                     "language": language(block),
                     "sha256": checksum(block),
@@ -84,7 +94,19 @@ def main() -> int:
                 }
             )
 
-        total_examples += len(examples)
+        inline = []
+        for index, block in enumerate(inline_examples(source), start=1):
+            inline.append(
+                {
+                    "kind": "inline",
+                    "index": index,
+                    "language": "text",
+                    "sha256": checksum(block),
+                    "characters": len(block),
+                }
+            )
+
+        total_examples += len(examples) + len(inline)
         pages.append(
             {
                 "slug": slug,
@@ -92,6 +114,7 @@ def main() -> int:
                 "source": f"laravel/rust-framework/docs/{slug}.md",
                 "status": "available" if slug in AVAILABLE else "planned",
                 "examples": examples,
+                "inlineExamples": inline,
             }
         )
 

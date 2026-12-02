@@ -28,7 +28,7 @@ As you work, a few paths appear that Git ignores: Go tooling's build output in `
 
 | Path | What it holds |
 | --- | --- |
-| `go.mod` | Your project's name, its dependencies, and the framework's [Go tooling features](database.md#drivers), such as the database driver. |
+| `Cargo.toml` | Your project's name, its dependencies, and the framework's [Go tooling features](database.md#drivers), such as the database driver. |
 | `build.rs` | Rebuilds your application when you add a migration, because your migrations compile into the binary. |
 | `.env` | Your [environment configuration](configuration.md#environment-configuration), such as your database URL and encryption key. |
 | `package.json` | Your frontend dependencies and the npm scripts, such as `npm run dev`. |
@@ -42,7 +42,7 @@ As you work, a few paths appear that Git ignores: Go tooling's build output in `
 | `bootstrap/ssr/` | The [server-side rendering](inertia.md#server-side-rendering) bundle that `npm run build:ssr` builds. |
 | `tests/` | Your [tests](#the-tests-directory). |
 
-You may rename your project in the `[package]` section of `go.mod`. Keep the `[lib]` name `app`, though, because Laravel and your tests find your code by that name, as in `use app::models::User`.
+You may rename your project in the `[package]` section of `Cargo.toml`. Keep the `[lib]` name `app`, though, because Laravel and your tests find your code by that name, as in `use app::models::User`.
 
 <a name="the-resources-directory"></a>
 ### The `resources` directory
@@ -69,7 +69,7 @@ In production, you'll usually store uploads in object storage instead, so every 
 <a name="the-tests-directory"></a>
 ### The `tests` directory
 
-The `tests` directory holds your [tests](testing.md). Go tooling compiles each file in it as a separate crate that depends on your application, so a test sees only the modules `src/lib.rs` declares `pub`. Your application starts with two: `welcome.rs` tests the welcome page, and `api.rs` tests the `/api/version` route. Run them with `go test`. They need a PostgreSQL database, as [Refreshing the database](testing.md#refreshing-the-database) explains.
+The `tests` directory holds your [tests](testing.md). Go tooling compiles each file in it as a separate crate that depends on your application, so a test sees only the modules `src/lib.rs` declares `pub`. Your application starts with two: `welcome.rs` tests the welcome page, and `api.rs` tests the `/api/version` route. Run them with `cargo test`. They need a PostgreSQL database, as [Refreshing the database](testing.md#refreshing-the-database) explains.
 
 <a name="the-src-directory"></a>
 ## The `src` directory

@@ -32,7 +32,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel can add full-text and semantic search to your [models](models.md). For example, a blog might let readers search posts by title and body while showing only published entries. You mark the fields a search should read on your model, and `Post::search("go")` returns the matching posts, ready to filter, order, and paginate like any model query:
+Laravel can add full-text and semantic search to your [models](models.md). For example, a blog might let readers search posts by title and body while showing only published entries. You mark the fields a search should read on your model, and `Post::search("rust")` returns the matching posts, ready to filter, order, and paginate like any model query:
 
 ```rust
 use laravel::model::model;
@@ -73,7 +73,7 @@ When your application outgrows database search, such as when readers expect typo
 <a name="configuration"></a>
 ## Configuration
 
-Search is an optional Go tooling feature. Enable `search` on `laravel-go` in your application's `go.mod`:
+Search is an optional Go tooling feature. Enable `search` on `laravel-rust` in your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -463,7 +463,7 @@ To eager-load a relationship on every search of the model, call `with` inside [`
 <a name="pagination"></a>
 ### Pagination
 
-To paginate search results, call `paginate` or `simple_paginate`. Both return the same [paginators](pagination.md) as a model query, and their page links keep the request's entire query string, so page 2 of `/posts?q=go` links to `/posts?q=go&page=2`:
+To paginate search results, call `paginate` or `simple_paginate`. Both return the same [paginators](pagination.md) as a model query, and their page links keep the request's entire query string, so page 2 of `/posts?q=rust` links to `/posts?q=rust&page=2`:
 
 ```rust
 use laravel::pagination::Paginator;

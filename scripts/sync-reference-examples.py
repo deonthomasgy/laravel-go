@@ -16,6 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CODE_BLOCK = re.compile(r"(```[^\n]*\n.*?```)", re.DOTALL)
+INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+EXAMPLE_TOKEN = re.compile(r"(```[^\n]*\n.*?```|`[^`\n]+`)", re.DOTALL)
 
 PROSE_REPLACEMENTS = [
     ("Laravel for Rust", "Laravel for Go"),
@@ -67,6 +69,18 @@ def load_manifest(path: Path) -> dict:
 
 def source_blocks(source: str) -> list[str]:
     return CODE_BLOCK.findall(source)
+
+
+def source_inline_examples(source: str) -> list[str]:
+    examples = []
+    for index, part in enumerate(CODE_BLOCK.split(source)):
+        if index % 2 == 0:
+            examples.extend(INLINE_CODE.findall(part))
+    return examples
+
+
+def escape_vue_interpolation(value: str) -> str:
+    return value.replace("{{", "&#123;&#123;").replace("}}", "&#125;&#125;")
 
 
 def main() -> int:
@@ -125,17 +139,33 @@ def main() -> int:
                     f"expected {metadata['sha256']}, got {actual}"
                 )
 
-        copied_examples += len(blocks)
-        parts = CODE_BLOCK.split(source)
+        inline = source_inline_examples(source)
+        expected_inline = page.get("inlineExamples", [])
+        if len(inline) != len(expected_inline):
+            raise SystemExit(
+                f"{slug}: manifest lists {len(expected_inline)} inline examples "
+                f"but source contains {len(inline)}"
+            )
+
+        for block, metadata in zip(inline, expected_inline):
+            actual = checksum(block)
+            if actual != metadata["sha256"]:
+                raise SystemExit(
+                    f"{slug} inline example {metadata['index']}: checksum mismatch\n"
+                    f"expected {metadata['sha256']}, got {actual}"
+                )
+
+        copied_examples += len(blocks) + len(inline)
+        parts = EXAMPLE_TOKEN.split(source)
         adapted_parts = []
-        block_index = 0
 
         for index, part in enumerate(parts):
             if index % 2 == 0:
                 adapted_parts.append(adapt_prose(part))
+            elif part.startswith("```"):
+                adapted_parts.append(part)
             else:
-                adapted_parts.append(blocks[block_index])
-                block_index += 1
+                adapted_parts.append(escape_vue_interpolation(part))
 
         output = status_note(slug, page["status"]) + "\n\n" + "".join(adapted_parts).strip() + "\n"
 

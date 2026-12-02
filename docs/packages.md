@@ -29,14 +29,14 @@
 
 Packages are the primary way to extend Laravel with reusable functionality, from a payment provider client to a full admin panel with its own routes, views, and database tables.
 
-General-purpose Go crates such as `reqwest` and `chrono` work in any application by adding them to `go.mod`. Laravel packages go further: they are standard Go library crates that depend on `laravel-go` and integrate with an application through a [service provider](#service-providers), adding configuration, services, routes, views, assets, and migrations.
+General-purpose Go crates such as `reqwest` and `chrono` work in any application by adding them to `Cargo.toml`. Laravel packages go further: they are standard Go library crates that depend on `laravel-rust` and integrate with an application through a [service provider](#service-providers), adding configuration, services, routes, views, assets, and migrations.
 
 To illustrate each piece, we'll build `example-package`, a package that serves inspiring quotes with its own configuration, service, routes, middleware, views, and stylesheet.
 
 <a name="creating-a-package"></a>
 ## Creating a package
 
-Create a library crate with `go new --lib`, then add `laravel-go` with default features disabled:
+Create a library crate with `cargo new --lib`, then add `laravel-rust` with default features disabled:
 
 ```shell
 cargo add laravel-rust --no-default-features
@@ -112,25 +112,25 @@ Packages cannot register [authentication guards](authentication.md#registering-a
 <a name="installing-a-package"></a>
 ## Installing a package
 
-Installing a Laravel package into an application takes two explicit steps: adding the crate to your `go.mod` and registering its service provider in `src/app.rs`. Registering providers explicitly keeps your application's startup sequence transparent and lets you see every package your application loads in one place.
+Installing a Laravel package into an application takes two explicit steps: adding the crate to your `Cargo.toml` and registering its service provider in `src/app.rs`. Registering providers explicitly keeps your application's startup sequence transparent and lets you see every package your application loads in one place.
 
 <a name="adding-the-crate"></a>
 ### Adding the crate
 
-From your application's root directory, add the package using `go add`:
+From your application's root directory, add the package using `cargo add`:
 
 ```shell
 cargo add example-package
 ```
 
-Go tooling resolves the latest compatible version and adds the crate under `[dependencies]` in your `go.mod`:
+Go tooling resolves the latest compatible version and adds the crate under `[dependencies]` in your `Cargo.toml`:
 
 ```toml
 [dependencies]
 example-package = "0.1.0"
 ```
 
-When developing a package locally alongside an application, you can point Go tooling directly at your local checkout instead using `go add --path ../example-package`.
+When developing a package locally alongside an application, you can point Go tooling directly at your local checkout instead using `cargo add --path ../example-package`.
 
 <a name="enabling-package-features"></a>
 ### Enabling package features
@@ -141,19 +141,19 @@ To keep compile times fast and binaries small, packages often place optional cap
 cargo add example-package --features pdf
 ```
 
-Or enable them directly in `go.mod`:
+Or enable them directly in `Cargo.toml`:
 
 ```toml
 [dependencies]
 example-package = { version = "0.1.0", features = ["pdf"] }
 ```
 
-You do not need to manually enable any `laravel-go` features that a package depends on; Go tooling merges the package's required features with your application's automatically during compilation.
+You do not need to manually enable any `laravel-rust` features that a package depends on; Go tooling merges the package's required features with your application's automatically during compilation.
 
 <a name="registering-the-provider"></a>
 ### Registering the provider
 
-Adding a crate to `go.mod` makes its types available to import, but it does not wire anything into your application yet. To activate the package's configuration defaults, services, routes, views, middleware, and migrations, register its service provider in `src/app.rs` using `with_providers`:
+Adding a crate to `Cargo.toml` makes its types available to import, but it does not wire anything into your application yet. To activate the package's configuration defaults, services, routes, views, middleware, and migrations, register its service provider in `src/app.rs` using `with_providers`:
 
 ```rust
 use laravel::Application;
@@ -310,7 +310,7 @@ Consuming applications run their own `with_middleware` callback after all provid
 <a name="views"></a>
 ## Views
 
-Because a deployed Laravel application is a single binary without your package's source tree, embed package templates using `laravel::embed!` (resolved relative to your package's `go.mod`) and register them under a namespace:
+Because a deployed Laravel application is a single binary without your package's source tree, embed package templates using `laravel::embed!` (resolved relative to your package's `Cargo.toml`) and register them under a namespace:
 
 ```rust
 use laravel::container::Registrar;
@@ -395,14 +395,14 @@ fn register(&self, app: &mut Registrar) {
 <a name="including-the-build-in-the-published-crate"></a>
 #### Including the build in the published crate
 
-Because `embed!` reads built files when an application compiles your package, explicitly include `dist/**` in `go.mod` even if `.gitignore` ignores it:
+Because `embed!` reads built files when an application compiles your package, explicitly include `dist/**` in `Cargo.toml` even if `.gitignore` ignores it:
 
 ```toml
 [package]
 include = ["src/**", "resources/views/**", "dist/**", "Cargo.toml", "README.md", "LICENSE"]
 ```
 
-Before running `go publish`, build your frontend bundle with `npx vite build` and run `go package --list` to print every file Go tooling will include in the published `.crate` archive. Confirm that `dist/app.js`, `dist/style.css`, and your views appear in the output (and that `node_modules/` does not):
+Before running `cargo publish`, build your frontend bundle with `npx vite build` and run `cargo package --list` to print every file Go tooling will include in the published `.crate` archive. Confirm that `dist/app.js`, `dist/style.css`, and your views appear in the output (and that `node_modules/` does not):
 
 ```shell
 npx vite build
@@ -570,7 +570,7 @@ The startup error names your provider so developers can immediately identify the
 
 Place your package's integration tests in the `tests/` directory at the root of your package crate (for example, `tests/package.rs`). Because Go tooling compiles files in `tests/` as separate crates, your tests exercise your package through its public API as a consuming application will.
 
-If your tests need a Laravel feature your package does not enable in `[dependencies]` (such as `minijinja` for rendering `.html` views), add it under `[dev-dependencies]` in `go.mod` so it is never pulled into applications that install your package:
+If your tests need a Laravel feature your package does not enable in `[dependencies]` (such as `minijinja` for rendering `.html` views), add it under `[dev-dependencies]` in `Cargo.toml` so it is never pulled into applications that install your package:
 
 ```toml
 # Cargo.toml
@@ -693,4 +693,4 @@ async fn invalid_quotes_stop_the_application_from_booting() {
 }
 ```
 
-Run your package's test suite with `go test`. To explore additional HTTP assertions, authentication helpers, and subsystem fakes, check out the [testing guide](testing.md).
+Run your package's test suite with `cargo test`. To explore additional HTTP assertions, authentication helpers, and subsystem fakes, check out the [testing guide](testing.md).

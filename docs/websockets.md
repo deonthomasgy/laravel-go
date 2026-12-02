@@ -45,7 +45,7 @@ Reverb doesn't need access to your database or sessions. When a browser subscrib
 <a name="installation"></a>
 ## Installation
 
-The local Reverb server is enabled through the optional `reverb` Go tooling feature, which is off by default so applications that don't run it don't compile its dependencies. Add `reverb` to the features your application already enables for `laravel-go` in `go.mod`:
+The local Reverb server is enabled through the optional `reverb` Go tooling feature, which is off by default so applications that don't run it don't compile its dependencies. Add `reverb` to the features your application already enables for `laravel-rust` in `Cargo.toml`:
 
 ```toml
 [dependencies]

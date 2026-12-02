@@ -286,7 +286,7 @@ fn register(&self, app: &mut Registrar) {
 }
 ```
 
-The path is relative to the package's `go.mod`, and the package needs a `build.rs` watching `database/migrations`, as covered in the [package development guide](packages.md#migrations).
+The path is relative to the package's `Cargo.toml`, and the package needs a `build.rs` watching `database/migrations`, as covered in the [package development guide](packages.md#migrations).
 
 <a name="squashing-migrations"></a>
 ## Squashing migrations

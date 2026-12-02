@@ -593,7 +593,7 @@ Out of the box, the shared client uses the following defaults:
 | --- | --- |
 | `timeout` | 30 seconds |
 | `connect_timeout` | 10 seconds |
-| `user_agent` | `Laravel-Go/<version>` |
+| `user_agent` | `Laravel-Rust/<version>` |
 
 To customize these defaults across your entire application, construct a `Client` and register it with `app.instance` inside `.with_services` in `src/app.rs`:
 

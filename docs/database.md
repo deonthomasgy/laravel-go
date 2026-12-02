@@ -56,7 +56,7 @@ Laravel selects the driver from the URL scheme: `postgres://`, `mysql://`, `mari
 <a name="drivers"></a>
 ### Drivers
 
-Each database driver is enabled via a Go tooling feature on `laravel-go` so your application only compiles the drivers it uses. New applications enable `database-postgres` in `go.mod`. To switch drivers or add another database engine, update the feature list in `go.mod`:
+Each database driver is enabled via a Go tooling feature on `laravel-rust` so your application only compiles the drivers it uses. New applications enable `database-postgres` in `Cargo.toml`. To switch drivers or add another database engine, update the feature list in `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -74,7 +74,7 @@ Without a driver feature, the `laravel::db` module doesn't exist, and the databa
 <a name="sqlite"></a>
 ### SQLite
 
-SQLite keeps the entire database in a single file with no separate server to run, making it convenient for local development and small applications. To use it instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `go.mod`, then configure your `.env` file:
+SQLite keeps the entire database in a single file with no separate server to run, making it convenient for local development and small applications. To use it instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `Cargo.toml`, then configure your `.env` file:
 
 ```ini
 DB_CONNECTION=sqlite
