@@ -1,50 +1,94 @@
+> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+
 # The Prelude
 
-> **Status:** Planned for a future Laravel Go release. This page defines the intended Go API and behavior; the current `v0.1.0` release does not include this subsystem yet.
+- [Introduction](#introduction)
+- [What the prelude includes](#what-the-prelude-includes)
+- [Importing everything else](#importing-everything-else)
+- [The testing prelude](#the-testing-prelude)
 
-Import the small set of framework types required for most Laravel Go applications.
+<a name="introduction"></a>
+## Introduction
 
-## Laravel behavior
+Most files in your application use the same handful of Laravel types: requests, responses, redirects, the router, and views. Instead of importing each one, you may import Laravel's prelude at the top of the file:
 
-Laravel Go aims to preserve the conceptual behavior of the corresponding Laravel feature while avoiding language-specific implementation details.
+```rust
+use laravel::prelude::*;
 
-- **Introduction** — behavior covered by the Laravel reference design.
-- **What the prelude includes** — behavior covered by the Laravel reference design.
-- **Importing everything else** — behavior covered by the Laravel reference design.
-- **The testing prelude** — behavior covered by the Laravel reference design.
+#[laravel::input]
+pub struct Rename {
+    name: Option<String>,
+}
 
-## Laravel Go design
+pub async fn store(request: Request) -> laravel::Result<Redirect> {
+    let name = request.parse::<Rename>()?.name.or_abort(422)?;
 
-The prelude will be a convenience package, not a required dependency. It re-exports stable, frequently used types while keeping the underlying packages independently importable.
+    // ...
 
-The intended public package is `framework/httpx, framework/routing, and framework/foundation`. APIs will be small, composable, and backed by standard Go interfaces where replacement or testing matters.
-
-## Planned API
-
-```go
-import "github.com/deonthomasgy/laravel-go/prelude"
-
-var _ prelude.Handler
+    Ok(Redirect::back())
+}
 ```
 
-The example illustrates the target shape of the API. Exact names and signatures may change before the subsystem is released.
+Most examples in these docs assume this import.
 
-## Operational considerations
+<a name="what-the-prelude-includes"></a>
+## What the prelude includes
 
-- Configuration comes from environment variables and application configuration providers.
-- Long-running operations accept `context.Context` and honor cancellation and deadlines.
-- Errors are returned to the caller and may be translated into HTTP or console responses at the boundary.
-- Implementations use deterministic behavior in tests and do not depend on global state.
-- Expensive or external resources are released through `Close`, `Shutdown`, or another explicit lifecycle method.
+The prelude includes the types most handlers and route files use:
 
-## Testing
+- `Request`, `Response`, `Redirect`, `Json`, `Query`, and `StatusCode`
+- `Router` and `Params` for your routes
+- `Session`, `Inject`, and `Application`
+- `Valid` for [validated input](validation.md#validation-quickstart), and `Authenticated` for [the logged-in user](authentication.md#retrieving-the-logged-in-user)
+- The `route!` and `redirect!` macros for [route URLs](urls.md#urls-for-routes) and [redirects](responses.md#redirecting-to-routes)
+- The `view` function and `data!` macro for [views](views.md)
+- The `Enum` and `Newtype` derives, for your own enums and single-field structs in [model columns](models.md#enum-columns) and [form fields](validation.md#enum-and-id-fields)
 
-Test this subsystem with the standard Go `testing` package. Prefer in-memory adapters for unit tests and isolate external services behind interfaces. Use `httptest` for HTTP behavior and `t.TempDir()` for filesystem behavior.
+It also adds methods to types you already use:
 
-## Current status
+- `context` and `with_context` on results, for [adding error context](errors.md#adding-context)
+- `or_abort` on options
+- `can` and `authorize` for [authorization](authorization.md#checking-abilities)
+- `features` for [feature flags](feature-flags.md#checking-features)
+- `Rule::unique` and `Rule::exists` for [database validation rules](validation.md#database-records)
+- [String helpers](strings.md) such as `snake`, and [date helpers](time.md) such as `is_past`
+- Spans such as `5.minutes()`
+- `with_cookie` and `without_cookie` on responses
+- `load` on a list of models and `with` on a relation, for [eager loading](model-relationships.md#eager-loading)
 
-- [ ] Public API stabilized
-- [ ] Reference implementation completed
-- [ ] Documentation examples verified
-- [ ] Integration tests added
-- [ ] Included in the next tagged release
+These methods come from traits, so they only work in files that import the prelude. If the compiler says a method such as `or_abort` doesn't exist, check the file's imports.
+
+<a name="importing-everything-else"></a>
+## Importing everything else
+
+Import everything else from its own module, such as `laravel::foundation::ServiceProvider` or `laravel::view::View`. The first example in each section of these docs shows its imports, and the examples after it assume them.
+
+The prelude leaves out Laravel's `Result` and `Error` types so they don't replace Go's own. Write them as `laravel::Result` and `laravel::Error`, as the handler above does.
+
+<a name="the-testing-prelude"></a>
+## The testing prelude
+
+In your tests, import the testing prelude instead. It includes everything in the prelude, plus what your tests need to exercise your application:
+
+- `get`, `post`, and the other request methods, to send requests to your application
+- `command`, to run your console commands
+- `assert_database_has` and the other database assertions
+- The `json!` macro, for JSON request bodies and assertions
+
+With that one import, a test can send a request and check what your application stored:
+
+```rust
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn messages_can_be_posted(app: Application) {
+    app.post("/messages")
+        .json(json!({ "body": "Hello!" }))
+        .await
+        .assert_redirect();
+
+    app.assert_database_has("messages", json!({ "body": "Hello!" })).await;
+}
+```
+
+When you're ready to write tests of your own, the [testing guide](testing.md) walks you through everything the test client can do, from acting as a logged-in user and checking your database to faking HTTP requests and traveling through time.

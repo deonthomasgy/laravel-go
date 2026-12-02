@@ -19,6 +19,23 @@ npm run docs:dev
 
 The documentation covers every topic in the Laravel reference navigation. Subsystems that are not implemented yet are clearly marked as planned. Source documentation is in [`docs`](docs/README.md).
 
+### Reference examples
+
+Every copied reference example is tracked in [`docs/examples.manifest.json`](docs/examples.manifest.json). The manifest records the source page, example index, language, size, and checksum for all examples. Rebuild and apply the manifest with:
+
+```bash
+python3 scripts/build-example-manifest.py
+python3 scripts/sync-reference-examples.py
+```
+
+Verify that the checked-in documentation still matches the manifest without changing files:
+
+```bash
+python3 scripts/sync-reference-examples.py --check
+```
+
+Fenced code examples are copied byte-for-byte from the upstream Laravel reference documentation. Only surrounding prose is adapted for Laravel Go.
+
 ## Requirements
 
 - Go 1.27 or later
