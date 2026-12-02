@@ -32,6 +32,7 @@ export default defineConfig({
       },
       {
         text: 'Architecture Concepts',
+        collapsed: true,
         items: [
           { text: 'Request Lifecycle', link: '/lifecycle' },
           { text: 'Service Container', link: '/container' },
@@ -40,6 +41,7 @@ export default defineConfig({
       },
       {
         text: 'The Basics',
+        collapsed: true,
         items: [
           { text: 'Routing', link: '/routing' },
           { text: 'Handlers', link: '/handlers' },
@@ -58,6 +60,7 @@ export default defineConfig({
       },
       {
         text: 'Frontend',
+        collapsed: true,
         items: [
           { text: 'Inertia', link: '/inertia' },
           { text: 'Views', link: '/views' },
@@ -67,6 +70,7 @@ export default defineConfig({
       },
       {
         text: 'Digging Deeper',
+        collapsed: true,
         items: [
           { text: 'Broadcasting', link: '/broadcasting' },
           { text: 'Cache', link: '/cache' },
@@ -87,6 +91,7 @@ export default defineConfig({
       },
       {
         text: 'Database',
+        collapsed: true,
         items: [
           { text: 'Getting Started', link: '/database' },
           { text: 'Query Builder', link: '/queries' },
@@ -99,6 +104,7 @@ export default defineConfig({
       },
       {
         text: 'Models',
+        collapsed: true,
         items: [
           { text: 'Getting Started', link: '/models' },
           { text: 'Relationships', link: '/model-relationships' },
@@ -108,6 +114,7 @@ export default defineConfig({
       },
       {
         text: 'Security',
+        collapsed: true,
         items: [
           { text: 'Authentication', link: '/authentication' },
           { text: 'Authorization', link: '/authorization' },
@@ -120,6 +127,7 @@ export default defineConfig({
       },
       {
         text: 'Communication',
+        collapsed: true,
         items: [
           { text: 'Mail', link: '/mail' },
           { text: 'Notifications', link: '/notifications' },
@@ -129,6 +137,7 @@ export default defineConfig({
       },
       {
         text: 'Utilities',
+        collapsed: true,
         items: [
           { text: 'Dates and Time', link: '/time' },
           { text: 'Lottery', link: '/lottery' },
@@ -137,12 +146,14 @@ export default defineConfig({
       },
       {
         text: 'Testing',
+        collapsed: true,
         items: [
           { text: 'Testing', link: '/testing' },
         ],
       },
       {
         text: 'Project',
+        collapsed: true,
         items: [
           { text: 'Architecture', link: '/architecture' },
           { text: 'Roadmap', link: '/roadmap' },
