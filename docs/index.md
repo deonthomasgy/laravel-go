@@ -12,6 +12,7 @@ hero:
     - theme: alt
       text: View Benchmarks
       link: /benchmark/
+      target: _self
     - theme: alt
       text: View on GitHub
       link: https://github.com/deonthomasgy/laravel-go
