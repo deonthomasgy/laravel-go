@@ -7,6 +7,10 @@
 /node_modules/
 /docs/.vitepress/cache/
 /docs/.vitepress/dist/
+
+# Python tooling
+__pycache__/
+*.py[cod]
 *.out
 coverage.*
 
