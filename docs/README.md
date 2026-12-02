@@ -18,6 +18,7 @@ Database, validation, sessions, queues, events, authentication, and Inertia supp
 
 ## Project links
 
+- [Documentation website](https://laravel-go-docs.netlify.app)
 - [Source code](https://github.com/deonthomasgy/laravel-go)
 - [Issue tracker](https://github.com/deonthomasgy/laravel-go/issues)
 - [Architecture](architecture.md)

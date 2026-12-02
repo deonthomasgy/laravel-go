@@ -1,10 +1,21 @@
 # Laravel Go
 
+[![Netlify](https://img.shields.io/badge/Netlify-Live-00C7B1?logo=netlify&logoColor=white)](https://laravel-go-docs.netlify.app)
+
 Laravel Go is an independent, idiomatic Go implementation of the Laravel application experience. It began as a behavioral port of the MIT-licensed [Laravel for Rust](https://github.com/laravel/rust-framework) framework and follows Laravel's conventions for routing, configuration, application lifecycle, and developer tooling.
 
 > **Status:** early development. The current milestone provides the application foundation, routing, middleware, configuration, testing helpers, CLI, and application skeleton. Database, validation, sessions, queues, and Inertia support are planned.
 
 This project is not affiliated with or endorsed by Laravel Holdings Inc. See [NOTICE](NOTICE).
+
+## Documentation
+
+Read the documentation online at [laravel-go-docs.netlify.app](https://laravel-go-docs.netlify.app), or build it locally:
+
+```bash
+npm ci
+npm run docs:dev
+```
 
 ## Requirements
 
