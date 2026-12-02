@@ -1,346 +1,940 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Laravel Go vs Laravel for Rust — Benchmark</title>
+<title>Benchmarks | Laravel Go</title>
+<meta name="description" content="Throughput, latency, CPU and memory of Laravel Go and Laravel for Rust, measured on the same host.">
+<script>
+  // Shares the documentation site's stored theme preference.
+  (function () {
+    var stored = "auto";
+    try { stored = localStorage.getItem("vitepress-theme-appearance") || "auto"; } catch (e) {}
+    var dark = stored === "dark" || (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", dark);
+  })();
+</script>
 <style>
+  @font-face {
+    font-family: "Timeless Sans";
+    src: url("/fonts/TimelessSans-Regular.woff2") format("woff2");
+    font-style: normal; font-weight: 400; font-display: swap;
+  }
+  @font-face {
+    font-family: "IBM Plex Mono";
+    src: url("/fonts/IBMPlexMono-Regular.woff2") format("woff2");
+    font-style: normal; font-weight: 400; font-display: swap;
+  }
+
+  /* Tokens shared with the documentation theme (Laravel sand scale). */
   :root {
     color-scheme: light;
-    --bg:#fdfdfc; --panel:#ffffff; --panel2:#f9f9f8; --panel3:#f1f0ef;
-    --line:#e9e8e6; --line-strong:#dad9d6;
-    --text:#21201c; --muted:#63635e; --muted-light:#8d8d86;
-    --go:#f53003; --rust:#21201c; --good:#16845b; --bar-label:#63635e;
-    --shadow:0 1px 1px rgba(33,32,28,.05);
+    --sand-1:#fdfdfc; --sand-2:#f9f9f8; --sand-3:#f1f0ef; --sand-4:#e9e8e6; --sand-6:#dad9d6;
+    --sand-9:#8d8d86; --sand-10:#82827c; --sand-11:#63635e; --sand-12:#21201c;
+    --bg:#ffffff; --surface:var(--sand-1); --rule:var(--sand-4); --rule-strong:var(--sand-6);
+    --red:#f53003;
+    --go:#f53003; --rust:#8d8d86;
+    --sans:"Timeless Sans", ui-sans-serif, system-ui, sans-serif;
+    --mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --pad:1.5rem; --header:3rem;
   }
-  [data-theme="dark"] {
+  .dark {
     color-scheme: dark;
-    --bg:#111110; --panel:#191918; --panel2:#222221; --panel3:#2a2a28;
-    --line:#31312e; --line-strong:#3b3a37;
-    --text:#eeeeec; --muted:#b5b3ad; --muted-light:#7c7b74;
-    --go:#ff4b2b; --rust:#eeeeec; --good:#55c99a; --bar-label:#b5b3ad;
-    --shadow:none;
+    --sand-1:#111110; --sand-2:#191918; --sand-3:#222221; --sand-4:#2a2a28; --sand-6:#3b3a37;
+    --sand-9:#6f6d66; --sand-10:#7c7b74; --sand-11:#b5b3ad; --sand-12:#eeeeec;
+    --bg:var(--sand-1); --surface:#0a0a09; --rule:var(--sand-3); --rule-strong:var(--sand-6);
   }
-  * { box-sizing:border-box; }
-  html { background:var(--bg); }
-  body { margin:0; background:var(--bg); color:var(--text);
-    font:15px/1.6 "Timeless Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    -webkit-font-smoothing:antialiased; }
+  @media (min-width:768px) { :root { --pad:3rem; --header:4rem; } }
+
+  *, *::before, *::after { box-sizing:border-box; }
+  html { background:var(--bg); scroll-padding-top:calc(var(--header) + 1.5rem); }
+  body { margin:0; background:var(--bg); color:var(--sand-12); font:16px/1.5 var(--sans);
+    font-synthesis-weight:none; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; }
+  h1, h2, h3, p, dl, dd, ul, figure { margin:0; }
+  h1, h2, h3 { font-weight:500; }
+  ul { padding:0; list-style:none; }
   a { color:inherit; }
-  .site-header { height:4rem; border-bottom:1px solid var(--line); background:var(--panel); }
-  .site-header__inner { max-width:1180px; height:100%; margin:0 auto; padding:0 1.5rem;
-    display:flex; align-items:center; gap:1.5rem; }
-  .brand { color:var(--go); text-decoration:none; font-size:1.45rem; font-weight:500; letter-spacing:-.035em; }
-  .site-nav { display:flex; align-items:center; gap:.25rem; margin-left:auto; }
-  .site-nav a { padding:.45rem .7rem; color:var(--muted); text-decoration:none; font-size:.9rem; }
-  .site-nav a:hover, .site-nav a[aria-current="page"] { color:var(--text); }
-  .icon-button { width:34px; height:34px; display:inline-grid; place-items:center; margin-left:.25rem;
-    border:1px solid var(--line); background:var(--panel); color:var(--muted); cursor:pointer; }
-  .icon-button:hover { background:var(--panel2); color:var(--text); }
-  .wrap { max-width:1180px; margin:0 auto; padding:0 1.5rem 4rem; }
-  .hero { padding:4.5rem 0 3rem; border-bottom:1px solid var(--line); }
-  .hero__eyebrow { color:var(--go); font-size:.78rem; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
-  h1 { max-width:850px; margin:.65rem 0 1rem; font-size:clamp(2.5rem,6vw,4.7rem); line-height:1.02;
-    font-weight:500; letter-spacing:-.045em; }
-  .hero__lede { max-width:780px; margin:0; color:var(--muted); font-size:clamp(1.05rem,2vw,1.35rem); line-height:1.55; }
-  .hero__meta { display:flex; align-items:center; flex-wrap:wrap; gap:.7rem; margin-top:1.35rem; }
-  .badge { display:inline-block; background:var(--panel2); border:1px solid var(--line); padding:.25rem .65rem;
-    font-size:.78rem; color:var(--muted); }
-  .hero__actions { display:flex; flex-wrap:wrap; gap:.75rem; margin-top:2rem; }
-  .action { display:inline-flex; min-width:170px; height:48px; align-items:center; justify-content:center;
-    padding:0 1.3rem; border:1px solid var(--text); text-decoration:none; font-size:1rem; }
-  .action--dark { background:var(--text); color:var(--bg); }
-  .action--dark:hover { background:var(--muted); border-color:var(--muted); }
-  .action--light { background:var(--panel3); color:var(--text); border-color:var(--panel3); }
-  .action--light:hover { background:var(--panel2); border-color:var(--line-strong); }
-  main { padding-top:2rem; }
-  h2 { margin:0 0 .35rem; font-size:1.15rem; font-weight:500; letter-spacing:-.015em; }
-  .sub { color:var(--muted); margin:0 0 2rem; }
-  .grid { display:grid; gap:1rem; }
-  .cards { grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); margin-bottom:1.5rem; }
-  .card { background:var(--panel); border:1px solid var(--line); padding:1.1rem 1.2rem; box-shadow:var(--shadow); }
-  .card .k { font-size:.72rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin-bottom:.45rem; }
-  .card .v { font-size:1.55rem; font-weight:500; letter-spacing:-.025em; }
-  .card .d { margin-top:.3rem; font-size:.83rem; color:var(--muted); }
-  .win-go { color:var(--go); } .win-rust { color:var(--rust); }
-  .panel { background:var(--panel); border:1px solid var(--line); padding:1.35rem 1.5rem; margin-bottom:1.5rem; box-shadow:var(--shadow); }
-  .panel p.note { color:var(--muted); font-size:.85rem; margin:.15rem 0 1rem; }
-  .legend { display:flex; gap:1.25rem; font-size:.85rem; margin:.5rem 0 .75rem; color:var(--bar-label); }
-  .legend .dot { display:inline-block; width:10px; height:10px; margin-right:.4rem; }
-  svg { width:100%; height:auto; display:block; }
-  svg text { fill:var(--bar-label); font:12px "Timeless Sans", ui-sans-serif, system-ui, sans-serif; }
-  svg .val { font-weight:600; fill:var(--text); }
-  svg .grid-line { stroke:var(--line); stroke-width:1; }
-  table { width:100%; border-collapse:collapse; font-size:.84rem; }
-  th, td { text-align:right; padding:.65rem .6rem; border-bottom:1px solid var(--line); }
-  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; }
-  th { color:var(--muted); font-weight:500; font-size:.72rem; text-transform:uppercase; letter-spacing:.055em; }
-  tr:last-child td { border-bottom:none; }
-  .envgrid { grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
-  .envgrid .card { padding:.8rem .9rem; }
-  .envgrid .v { font-size:1rem; }
-  footer { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap;
-    border-top:1px solid var(--line); margin-top:2.5rem; padding:2rem 0; color:var(--muted); font-size:.8rem; }
-  code { background:var(--panel2); border:1px solid var(--line); padding:.05em .35em; font-size:.85em; }
-  @media (max-width:640px) {
-    .site-header__inner, .wrap { padding-left:1rem; padding-right:1rem; }
-    .site-nav a:not([aria-current="page"]) { display:none; }
-    .hero { padding:3rem 0 2.25rem; }
-    .cards { grid-template-columns:1fr; }
-    .panel { padding:1.1rem .85rem; }
-    .detail-wrap { overflow-x:auto; }
+  button { font:inherit; border:0; padding:0; background:none; cursor:pointer; }
+  :focus-visible { outline:2px solid var(--red); outline-offset:2px; }
+  .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+
+  /* Site header, matching the documentation pages. */
+  .lv-header { position:sticky; z-index:50; top:0; height:var(--header);
+    border-bottom:1px solid var(--rule); background:var(--surface); }
+  .lv-header__inner { display:flex; height:100%; align-items:center; gap:16px; padding:0 8px 0 var(--pad); }
+  .lv-header__brand { flex-shrink:0; margin:-4px; padding:4px; color:var(--sand-11); }
+  .lv-header__brand:hover { color:var(--sand-12); }
+  .lv-header__brand svg { display:block; width:18px; height:18px; overflow:visible; }
+  .lv-header__links { display:flex; min-width:0; align-items:center; column-gap:4px; }
+  .lv-header__links a { display:flex; padding:6px 8px; color:var(--sand-11); font-size:14px; line-height:20px;
+    letter-spacing:-0.01em; text-decoration:none; white-space:nowrap; }
+  .lv-header__links a:hover, .lv-header__links a[aria-current] { color:var(--sand-12); }
+  .lv-header__actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
+  .lv-icon-button { display:flex; width:32px; height:32px; align-items:center; justify-content:center; color:var(--sand-11); }
+  .lv-icon-button:hover { background:var(--sand-3); color:var(--sand-12); }
+  .lv-icon-button svg { width:18px; height:18px; }
+  .lv-icon-button svg[hidden] { display:none; }
+  .lv-header__cta { display:none; height:32px; align-items:center; gap:8px; padding:0 12px; background:var(--sand-12);
+    color:var(--sand-1); font-size:14px; line-height:1; letter-spacing:-0.01em; text-decoration:none; white-space:nowrap; }
+  .lv-header__cta:hover { background:var(--sand-11); }
+  .lv-header__cta svg { width:16px; height:16px; }
+  @media (min-width:640px) { .lv-header__inner { gap:24px; } }
+  @media (min-width:768px) {
+    .lv-header__inner { padding-right:var(--pad); }
+    .lv-header__brand svg { width:24px; height:24px; }
+    .lv-header__links { column-gap:8px; }
+    .lv-header__cta { display:inline-flex; }
   }
+
+  /* Report */
+  .report { max-width:calc(68rem + 2 * var(--pad)); margin:0 auto; padding:0 var(--pad); }
+  .intro { padding:56px 0 48px; }
+  .intro h1 { font-size:2rem; line-height:1.1; letter-spacing:-0.03em; text-wrap:balance; }
+  .lede { max-width:44rem; margin-top:20px; color:var(--sand-11); font-size:1.125rem; line-height:1.6; text-wrap:pretty; }
+  @media (min-width:1024px) {
+    .intro { padding:80px 0 56px; }
+    .intro h1 { font-size:3rem; }
+    .lede { font-size:1.25rem; }
+  }
+
+  .facts { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); margin-top:40px;
+    border-top:1px solid var(--rule); border-bottom:1px solid var(--rule); }
+  .facts > div { padding:14px 16px 14px 0; }
+  .facts > div:nth-child(n+3) { border-top:1px solid var(--rule); }
+  .facts dt, .specs dt { color:var(--sand-11); font-size:13px; line-height:20px; }
+  .facts dd { font-size:15px; line-height:24px; }
+  @media (min-width:900px) {
+    .facts { grid-template-columns:repeat(4, minmax(0,1fr)); }
+    .facts > div { padding:16px 20px; border-left:1px solid var(--rule); }
+    .facts > div:nth-child(n+3) { border-top:0; }
+    .facts > div:first-child { padding-left:0; border-left:0; }
+  }
+
+  .sec { padding:40px 0 64px; border-top:1px solid var(--rule-strong); }
+  .intro + .sec { padding-top:0; border-top:0; }
+  .sec__head { max-width:44rem; margin-bottom:32px; }
+  .sec h2 { font-size:24px; line-height:32px; letter-spacing:-0.02em; }
+  .sec__head p { margin-top:8px; color:var(--sand-11); line-height:28px; }
+
+  .key { display:inline-block; width:10px; height:10px; margin-right:8px; background:var(--rust); }
+  .key--go { background:var(--go); }
+  .legend { display:flex; flex-wrap:wrap; gap:8px 24px; margin-bottom:28px; color:var(--sand-11); font-size:14px; line-height:20px; }
+
+  /* Head-to-head ledger: one measure per row, both frameworks on that row's own scale. */
+  .ledger { border-top:1px solid var(--rule); }
+  .ledger__cols, .row { display:grid; grid-template-columns:15rem minmax(0,1fr) 10rem; column-gap:40px; }
+  .ledger__cols { padding:10px 0; border-bottom:1px solid var(--rule); color:var(--sand-11); font-size:13px; line-height:20px; }
+  .row { align-items:center; padding:18px 0; border-bottom:1px solid var(--rule); }
+  .row__name { font-size:16px; line-height:24px; }
+  .row__note { color:var(--sand-11); font-size:13px; line-height:20px; }
+  .bar { display:grid; grid-template-columns:7.5rem minmax(0,1fr); align-items:center; column-gap:12px;
+    height:24px; font-size:13px; line-height:20px; }
+  .bar__who { color:var(--sand-11); white-space:nowrap; }
+  .bar__plot { display:flex; align-items:center; gap:8px; }
+  .bar__fill { flex:none; width:calc((100% - 6.5rem) * var(--f)); min-width:2px; height:10px;
+    border-radius:0 2px 2px 0; background:var(--rust); }
+  .bar__fill--go { background:var(--go); }
+  .bar__val { color:var(--sand-11); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .bar--ahead .bar__val { color:var(--sand-12); }
+  .row__lead { font-size:14px; line-height:20px; }
+  .row__lead span { display:block; }
+  .row__lead .row__delta { padding-left:18px; color:var(--sand-11); }
+  @media (max-width:899px) {
+    .ledger__cols { display:none; }
+    .row { grid-template-columns:minmax(0,1fr); row-gap:10px; }
+    .row__lead span { display:inline; }
+    .row__lead .row__delta { padding-left:6px; }
+  }
+  @media (max-width:479px) {
+    .bar { grid-template-columns:minmax(0,1fr); height:auto; padding:2px 0; }
+  }
+
+  /* Charts: small multiples that all share the same three connection counts. */
+  .panels { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:48px 40px; }
+  .panel { grid-column:span 6; min-width:0; }
+  @media (min-width:900px) {
+    .panel--half { grid-column:span 3; }
+    .panel--third { grid-column:span 2; }
+  }
+  .panel h3 { font-size:16px; line-height:24px; letter-spacing:-0.01em; }
+  .panel__unit { color:var(--sand-11); font-size:13px; line-height:20px; }
+  .plot { margin-top:16px; }
+  .plot svg { display:block; width:100%; overflow:visible; }
+  .plot text { fill:var(--sand-11); font:12px var(--sans); font-variant-numeric:tabular-nums; }
+  .plot .cap { fill:var(--sand-12); }
+  .plot .grid { stroke:var(--rule); }
+  .plot .base { stroke:var(--rule-strong); }
+  .plot .mark { fill:var(--rust); pointer-events:none; }
+  .plot .mark--go { fill:var(--go); }
+  .plot .hit { fill:transparent; }
+  .plot .group { outline:none; }
+  .plot .group.is-active .hit { fill:var(--sand-2); }
+  .plot .group:focus-visible .hit { fill:var(--sand-2); stroke:var(--red); stroke-width:2; }
+  .plot .line { fill:none; stroke:var(--rust); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+  .plot .line--go { stroke:var(--go); }
+  .plot .ref { stroke:var(--rule-strong); stroke-width:1; }
+  .plot .dot { fill:var(--rust); stroke:var(--bg); stroke-width:2; }
+  .plot .dot--go { fill:var(--go); }
+  .plot .cross { stroke:var(--sand-9); stroke-width:1; }
+  .plot .cross[hidden] { display:none; }
+  .plot svg.lines { outline-offset:4px; }
+  .panel__finding { margin-top:12px; color:var(--sand-11); font-size:14px; line-height:22px; }
+
+  .tip { position:fixed; z-index:60; top:0; left:0; min-width:11rem; padding:10px 12px; pointer-events:none;
+    border:1px solid var(--rule-strong); background:var(--bg); box-shadow:0 4px 16px rgba(0,0,0,0.08);
+    font-size:13px; line-height:20px; }
+  .tip[hidden] { display:none; }
+  .tip__title { margin-bottom:4px; color:var(--sand-11); }
+  .tip__row { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+  .tip__key { width:12px; height:2px; background:var(--rust); }
+  .tip__key--go { background:var(--go); }
+  .tip__val { color:var(--sand-12); font-variant-numeric:tabular-nums; }
+  .tip__name { margin-left:auto; padding-left:16px; color:var(--sand-11); }
+
+  .sub { margin:56px 0 20px; font-size:18px; line-height:28px; letter-spacing:-0.015em; }
+  .sec[hidden] { display:none; }
+
+  /* Run table */
+  .table-wrap { overflow-x:auto; }
+  table { width:100%; min-width:58rem; border-collapse:collapse; font-size:14px; line-height:24px; font-variant-numeric:tabular-nums; }
+  th, td { padding:8px 12px; text-align:right; white-space:nowrap; }
+  th:first-child, td:first-child { padding-left:0; text-align:left; }
+  th:last-child, td:last-child { padding-right:0; }
+  thead th { color:var(--sand-11); font-size:13px; font-weight:400; line-height:20px; }
+  thead tr:last-child th { border-bottom:1px solid var(--rule-strong); }
+  thead .span { text-align:center; border-bottom:1px solid var(--rule); }
+  thead .span--name { text-align:left; padding-left:12px; }
+  #minutes { min-width:46rem; }
+  #minutes td:nth-child(5), #minutes thead tr:last-child th:nth-child(4) { border-right:1px solid var(--rule); }
+  tbody td { border-bottom:1px solid var(--rule); }
+  tbody tr.split td { border-bottom-color:var(--rule-strong); }
+  tbody tr:last-child td { border-bottom:0; }
+
+  /* Test system and method */
+  .specs { display:grid; grid-template-columns:minmax(0,1fr); border-top:1px solid var(--rule); }
+  .specs > div { display:grid; grid-template-columns:10rem minmax(0,1fr); column-gap:24px; padding:12px 0;
+    border-bottom:1px solid var(--rule); }
+  .specs dt { line-height:24px; }
+  .specs dd { font-size:15px; line-height:24px; }
+  @media (min-width:900px) {
+    .specs { grid-template-columns:repeat(2, minmax(0,1fr)); column-gap:64px; }
+  }
+  @media (max-width:479px) {
+    .specs > div { grid-template-columns:minmax(0,1fr); }
+  }
+  .method { display:grid; grid-template-columns:minmax(0,1fr); gap:40px 64px; }
+  @media (min-width:900px) { .method { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+  .method h3 { margin-bottom:12px; font-size:18px; line-height:28px; letter-spacing:-0.015em; }
+  .method p, .method li { color:var(--sand-11); line-height:28px; }
+  .method li { position:relative; padding-left:20px; }
+  .method li + li { margin-top:8px; }
+  .method li::before { content:""; position:absolute; top:13px; left:2px; width:6px; height:1px; background:var(--sand-9); }
+  .method p + p { margin-top:16px; }
+  .sec__head a, .method a { text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset:3px; color:var(--sand-12); }
+  .sec__head a:hover, .method a:hover { text-decoration-color:currentColor; }
+  code { padding:1px 4px; background:var(--sand-3); color:var(--sand-12); font-family:var(--mono); font-size:0.875em; }
+
+  .lv-footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 24px; padding:32px var(--pad);
+    border-top:1px solid var(--rule); color:var(--sand-10); font-size:13px; }
 </style>
 </head>
 <body>
-<header class="site-header">
-  <div class="site-header__inner">
-    <a class="brand" href="/">Laravel Go</a>
-    <nav class="site-nav" aria-label="Main navigation">
-      <a href="/installation">Documentation</a>
-      <a href="/benchmark/" aria-current="page">Benchmarks</a>
-      <a href="https://github.com/deonthomasgy/laravel-go">GitHub</a>
-      <button class="icon-button" id="themeBtn" type="button" aria-label="Toggle color theme">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/>
-        </svg>
+<header class="lv-header">
+  <nav class="lv-header__inner" aria-label="Main">
+    <a class="lv-header__brand" href="/" aria-label="Laravel Go">
+      <svg viewBox="-0.316 -0.316 29.632 29.776" fill="none" aria-hidden="true">
+        <path d="M22.9 16.1275L28.5 13.0164V6.7942L22.9 3.68309L17.3 6.7942V13.0164M28.5 6.7942L22.9 9.90531M17.3 6.7942L22.9 9.90531M17.3 13.0164L22.9 16.1275M17.3 13.0164L6.1 19.2386M11.7 16.1275V3.68309L6.1 0.571979L0.5 3.68309V22.3498L11.7 28.572L22.9 22.3498V16.1275M22.9 16.1275V9.90531M22.9 16.1275L11.7 22.3498M6.1 6.7942V19.2386L11.7 22.3498M0.5 3.68309L6.1 6.7942M11.7 28.572V22.3498M6.1 6.7942L11.7 3.68309" stroke="currentColor" stroke-width="1.8975"/>
+      </svg>
+    </a>
+    <ul class="lv-header__links">
+      <li><a href="/installation">Docs</a></li>
+      <li><a href="/benchmark/" aria-current="page">Benchmarks</a></li>
+      <li><a href="https://github.com/deonthomasgy/laravel-go">GitHub</a></li>
+    </ul>
+    <div class="lv-header__actions">
+      <button class="lv-icon-button" id="themeBtn" type="button">
+        <svg data-mode="auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25"/></svg>
+        <svg data-mode="dark" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/></svg>
+        <svg data-mode="light" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"/></svg>
+        <span class="sr-only" id="themeLabel">Switch theme</span>
       </button>
-    </nav>
-  </div>
+      <a class="lv-header__cta" href="/installation">
+        Get started
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.66666 10.6663L9.33333 7.99967L6.66666 5.33301" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></svg>
+      </a>
+    </div>
+  </nav>
 </header>
 
-<div class="wrap">
-  <section class="hero" aria-labelledby="benchmark-title">
-    <div class="hero__eyebrow">Performance benchmark</div>
-    <h1 id="benchmark-title">Laravel Go vs Laravel for Rust</h1>
-    <p class="hero__lede">A reproducible comparison of throughput, latency, memory, and CPU usage for two minimal Laravel applications.</p>
-    <div class="hero__meta">
-      <span class="badge" id="hostbadge"></span>
-      <span class="badge" id="generatedbadge"></span>
-    </div>
-    <div class="hero__actions">
-      <a class="action action--dark" href="/installation">Read the docs</a>
-      <a class="action action--light" href="https://github.com/deonthomasgy/laravel-go">View on GitHub</a>
-    </div>
+<main class="report">
+  <section class="intro" aria-labelledby="title">
+    <h1 id="title">Laravel Go vs Laravel for Rust</h1>
+    <p class="lede" id="lede"></p>
+    <dl class="facts" id="facts"></dl>
   </section>
 
-  <main>
-  <p class="sub" id="sub"></p>
-
-  <div class="grid cards" id="verdicts"></div>
-
-  <div class="panel">
-    <h2>Environment</h2>
-    <div class="grid envgrid" id="env"></div>
-  </div>
-
-  <div class="panel">
-    <h2>Requests — throughput (req/s, higher is better)</h2>
-    <p class="note">Closed-loop keep-alive load, average of 2 rounds per scenario.
-      light = 10 connections · medium = 50 · heavy = 100.</p>
-    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
-      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
-    <div id="chartRps"></div>
-  </div>
-
-  <div class="panel">
-    <h2>Speed — latency (µs, lower is better)</h2>
-    <p class="note">Percentiles of per-request round-trip time under load, averaged across rounds.</p>
-    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
-      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
-    <div id="chartP50"></div>
-    <div id="chartP99"></div>
-  </div>
-
-  <div class="panel">
-    <h2>Memory — resident set size (MB, lower is better)</h2>
-    <p class="note">VmRSS after warmup with no load (idle), VmHWM peak across the entire benchmark run, and on-disk binary size.</p>
-    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
-      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
-    <div id="chartMem"></div>
-  </div>
-
-  <div class="panel">
-    <h2>CPU utilization during load (%, 8 cores = 800%)</h2>
-    <p class="note">Process utime+stime averaged over each scenario window.</p>
-    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
-      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
-    <div id="chartCpu"></div>
-  </div>
-
-  <div class="panel">
-    <h2>All runs</h2>
-    <div class="detail-wrap">
-      <table id="detail">
-        <thead><tr><th>Framework</th><th>Scenario</th><th>Round</th><th>Conns</th>
-          <th>Requests</th><th>req/s</th><th>avg µs</th><th>p50</th><th>p90</th><th>p99</th><th>CPU %</th><th>err / non-2xx</th></tr></thead>
+  <section class="sec" id="chirper" aria-labelledby="h-chirper" hidden>
+    <div class="sec__head">
+      <h2 id="h-chirper">Database API on one core</h2>
+      <p>The same small JSON API in each framework, reading 200 short posts from MySQL, with the server held to a single CPU core. Requests arrive at a set rate that climbs steadily until the server can no longer keep up. The method follows <a href="https://laravel.com/blog/laravel-rust-benchmark">Laravel's own framework benchmark</a>.</p>
+    </div>
+    <div class="ledger" id="chirperLedger">
+      <div class="ledger__cols" aria-hidden="true"><span>Measure</span><span>Result</span><span>Ahead</span></div>
+    </div>
+    <h3 class="sub" id="h-ramp">As the request rate climbs</h3>
+    <div class="legend" aria-hidden="true">
+      <span><span class="key key--go"></span>Laravel Go</span>
+      <span><span class="key"></span>Laravel for Rust</span>
+    </div>
+    <div class="panels" id="rampPanels"></div>
+    <h3 class="sub" id="h-minutes">The ramp, minute by minute</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-minutes">
+      <table id="minutes">
+        <thead>
+          <tr>
+            <th rowspan="2">Requests/s offered</th>
+            <th class="span span--name" colspan="4"><span class="key key--go"></span>Laravel Go</th>
+            <th class="span span--name" colspan="4"><span class="key"></span>Laravel for Rust</th>
+          </tr>
+          <tr><th>Served/s</th><th>Not served</th><th>CPU</th><th>p50 ms</th><th>Served/s</th><th>Not served</th><th>CPU</th><th>p50 ms</th></tr>
+        </thead>
         <tbody></tbody>
       </table>
     </div>
-  </div>
+  </section>
 
-  <div class="panel">
-    <h2>Methodology</h2>
-    <p class="note">
-      Minimal plain-text "hello" apps built against each framework with its defaults:
-      Laravel Go <code>foundation.New</code> + <code>routing.Get</code> (net/http), and
-      Laravel for Rust <code>Application::configure()</code> + <code>route.get</code> (default features, axum/tokio).
-      Both served a single <code>GET /</code> on <code>127.0.0.1:18000</code> on the benchmark host.
-      Load was generated on the same host with a custom closed-loop keep-alive client (Go, one connection per worker);
-      no request rate limit, HTTP/1.1, no compression. Servers were warmed up for 3 s at 10 connections before idle RSS was read,
-      then run through 3 concurrency scenarios × 2 rounds. Peak RSS is VmHWM for the whole server lifetime.
-      Zero errors and zero non-2xx responses across all runs for both frameworks.
-      Reproduce with <code>benchmark/run_remote.sh</code> in the laravel-go repository.
-    </p>
-    <p class="note"><strong>Caveats:</strong> single-endpoint microbenchmark — results say nothing about ORM, templating,
-      middleware stack or real application work; the Rust app was cross-run from a local release build on the same Ubuntu release;
-      a closed-loop generator with fixed connection counts means "speed" here is latency under offered load, not a fixed-QPS test.</p>
-  </div>
+  <section class="sec" aria-labelledby="h-glance">
+    <div class="sec__head">
+      <h2 id="h-glance">Plain-text route on all cores</h2>
+      <p>A second, simpler test: one route that returns a fixed string, with no database and no core limit. Each row compares the two frameworks on one measure. Bars are scaled within their own row, so compare lengths across a row, not down the page.</p>
+    </div>
+    <div class="ledger" id="ledger">
+      <div class="ledger__cols" aria-hidden="true"><span>Measure</span><span>Result</span><span>Ahead</span></div>
+    </div>
+  </section>
 
-  </main>
+  <section class="sec" aria-labelledby="h-load">
+    <div class="sec__head">
+      <h2 id="h-load">Plain-text route as connections increase</h2>
+      <p id="loadNote"></p>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><span class="key key--go"></span>Laravel Go</span>
+      <span><span class="key"></span>Laravel for Rust</span>
+    </div>
+    <div class="panels" id="panels"></div>
+  </section>
 
-  <footer id="foot"></footer>
-</div>
+  <section class="sec" aria-labelledby="h-runs">
+    <div class="sec__head">
+      <h2 id="h-runs">Every plain-text run</h2>
+      <p id="runsNote"></p>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-runs">
+      <table id="runs">
+        <thead>
+          <tr>
+            <th rowspan="2">Framework</th><th rowspan="2">Connections</th><th rowspan="2">Round</th>
+            <th rowspan="2">Seconds</th><th rowspan="2">Requests</th><th rowspan="2">Requests/s</th>
+            <th class="span" colspan="5">Latency in microseconds</th>
+            <th rowspan="2">CPU</th><th rowspan="2">Failed</th>
+          </tr>
+          <tr><th>Mean</th><th>p50</th><th>p90</th><th>p99</th><th>Max</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="sec" aria-labelledby="h-system">
+    <div class="sec__head">
+      <h2 id="h-system">Test system</h2>
+      <p>The servers, the database and the load generators all ran on this one machine, talking over the loopback interface.</p>
+    </div>
+    <dl class="specs" id="specs"></dl>
+  </section>
+
+  <section class="sec" aria-labelledby="h-method">
+    <div class="sec__head">
+      <h2 id="h-method">How it was measured</h2>
+    </div>
+    <div class="method">
+      <div id="m-chirper">
+        <h3>Database API test</h3>
+        <ul>
+          <li>Each app serves <code>GET /api/v1/chirps</code>, 50 chirps to a page, and <code>GET /api/v1/chirps/{id}</code> from <span id="m-mysql">MySQL</span> holding 10 authors and 200 chirps. These are the endpoints and dataset of Laravel's benchmark.</li>
+          <li>Laravel for Rust uses its own models, eager loading and paginator. Laravel Go has no database layer yet, so its handlers call <code>database/sql</code> directly and run the same three queries for a page: a count, the chirps and their authors. Both keep a pool of 20 connections.</li>
+          <li>The server is pinned to one core with <code>taskset</code>. <span id="m-cores">MySQL and the load generator run on other cores.</span> MySQL runs in a container with its data held in memory.</li>
+          <li>Requests arrive on a schedule whether or not earlier ones have finished: 50% ask for the newest page, 20% the next page, 10% the previous page and 20% a single chirp. A request fails if it takes longer than 5 seconds. At most 1,500 are in flight at once; arrivals beyond that are skipped and counted as not served.</li>
+          <li>After a 20-second warm-up that is not recorded, a steady run holds 50 requests per second for <span id="m-steady">5 minutes</span>. A ramp then climbs from 1 to <span id="m-end">2,000</span> requests per second over <span id="m-ramp">20 minutes</span>. Peak throughput is the best 10-second window in which every scheduled request was served, which is Laravel's rule. Both apps stalled briefly below that rate and recovered, so the rate at the first missed request is reported too.</li>
+        </ul>
+      </div>
+      <div id="m-differs">
+        <h3>Where it differs from Laravel's run</h3>
+        <ul>
+          <li>Laravel gave each app its own cloud instance with one virtual CPU and 4 GiB of memory, and put MySQL and the load generator on separate machines. Here all three share one host and talk over loopback, so there is no network delay and latencies are far lower. The absolute numbers of the two runs are not comparable.</li>
+          <li>Laravel's ramp stops at 2,000 requests per second. Both apps passed that on this hardware with capacity to spare, so this ramp keeps climbing until each one falls behind.</li>
+          <li>The load generator is a small Go program that follows the request mix and timing of Laravel's k6 script, not k6 itself. Responses are not compressed.</li>
+          <li>The apps have no memory cap. Their resident memory is reported instead.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Plain-text test</h3>
+        <ul>
+          <li>Each app is the smallest one its framework allows: a single <code>GET /</code> route returning plain text, with framework defaults. Laravel Go uses <code>foundation.New</code> and <code>routing.Get</code> on <code>net/http</code>; Laravel for Rust uses <code>Application::configure()</code> and <code>route.get</code> on axum and tokio.</li>
+          <li>Load comes from a closed-loop client written in Go: one keep-alive connection per worker, HTTP/1.1, no compression and no rate limit.</li>
+          <li>Each server is warmed up for 3 seconds at 10 connections, then its idle memory is read.</li>
+          <li>Three load levels follow, two rounds each: 10 connections for 10 seconds, 50 for 10 seconds and 100 for 15 seconds.</li>
+          <li>Latency is the round-trip time seen by the client. CPU is user plus system time over each run. Peak memory is the high-water mark for the server's whole lifetime.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>What neither test shows</h3>
+        <ul>
+          <li>Both apps are tiny. A real application spends its time in queries, templates and middleware that these tests barely touch, and its results will differ.</li>
+          <li>The load generator shared the machine with the server. In the plain-text test the two competed for the same cores.</li>
+          <li>With a fixed number of connections and no rate limit, latency in the plain-text test is the delay under whatever load each server could absorb, not at an equal request rate.</li>
+          <li>The Rust servers are release builds made on another machine running the same Ubuntu release.</li>
+          <li>The host is a virtual machine that also runs other services, so other work on the same hardware can add noise.</li>
+        </ul>
+        <p>The apps, load generators, runner scripts and raw results are in the <a href="https://github.com/deonthomasgy/laravel-go/tree/main/benchmark">benchmark directory on GitHub</a>. Run <code>benchmark/chirper/run_chirper.sh</code> and <code>benchmark/run_remote.sh</code> to reproduce them.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="lv-footer">
+  <span>Released under the MIT License.</span>
+  <span>Copyright © Laravel Go contributors</span>
+</footer>
+
+<div class="tip" id="tip" role="status" hidden></div>
 
 <script>
-const DATA = {"generated": "2026-12-02 06:16", "host": "mintage-host-6", "env": {"os": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-44-generic", "arch": "x86_64", "cores": 8, "ram_gb": 28}, "rows": [{"app": "go", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000101086, "requests": 989591, "errors": 0, "non2xx": 0, "requests_per_second": 98958.09967215365, "avg_us": 100.26303290955556, "p50_us": 85, "p90_us": 156, "p99_us": 435, "max_us": 4146, "cpu_percent": 248.3}, {"app": "go", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000090562, "requests": 993922, "errors": 0, "non2xx": 0, "requests_per_second": 99391.29989250991, "avg_us": 99.83003998301677, "p50_us": 84, "p90_us": 156, "p99_us": 436, "max_us": 4329, "cpu_percent": 248.7}, {"app": "go", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000207117, "requests": 1510073, "errors": 0, "non2xx": 0, "requests_per_second": 151004.17244688154, "avg_us": 330.29280372538284, "p50_us": 217, "p90_us": 746, "p99_us": 1691, "max_us": 7678, "cpu_percent": 280.1}, {"app": "go", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000415685, "requests": 1533519, "errors": 0, "non2xx": 0, "requests_per_second": 153345.52565651675, "avg_us": 325.28060950011053, "p50_us": 213, "p90_us": 735, "p99_us": 1674, "max_us": 7080, "cpu_percent": 282.5}, {"app": "go", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001122565, "requests": 2226447, "errors": 0, "non2xx": 0, "requests_per_second": 148418.69269134928, "avg_us": 672.9310223867893, "p50_us": 419, "p90_us": 1639, "p99_us": 3254, "max_us": 12505, "cpu_percent": 294.7}, {"app": "go", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000996819, "requests": 2198767, "errors": 0, "non2xx": 0, "requests_per_second": 146574.72610187347, "avg_us": 681.3611987991452, "p50_us": 427, "p90_us": 1661, "p99_us": 3266, "max_us": 11794, "cpu_percent": 293.5}, {"app": "go", "event": "memory", "idle_rss_kb": 12972, "peak_rss_kb": 16492, "binary_mb": 10, "threads_after_load": 19}, {"app": "rust", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000094498, "requests": 817017, "errors": 0, "non2xx": 0, "requests_per_second": 81700.92794257113, "avg_us": 121.64071861417817, "p50_us": 109, "p90_us": 180, "p99_us": 459, "max_us": 4405, "cpu_percent": 239.9}, {"app": "rust", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000109778, "requests": 792256, "errors": 0, "non2xx": 0, "requests_per_second": 79224.73028675585, "avg_us": 125.451635582438, "p50_us": 113, "p90_us": 185, "p99_us": 477, "max_us": 3681, "cpu_percent": 238.5}, {"app": "rust", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000192965, "requests": 1193043, "errors": 0, "non2xx": 0, "requests_per_second": 119301.99788899774, "avg_us": 418.2940229312774, "p50_us": 368, "p90_us": 708, "p99_us": 1468, "max_us": 5671, "cpu_percent": 322.3}, {"app": "rust", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000146699, "requests": 1211529, "errors": 0, "non2xx": 0, "requests_per_second": 121151.12272514473, "avg_us": 411.9386164095123, "p50_us": 361, "p90_us": 697, "p99_us": 1449, "max_us": 5366, "cpu_percent": 321.2}, {"app": "rust", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001207172, "requests": 1933093, "errors": 0, "non2xx": 0, "requests_per_second": 128862.4960535276, "avg_us": 775.1657395686602, "p50_us": 686, "p90_us": 1327, "p99_us": 2613, "max_us": 10641, "cpu_percent": 345.1}, {"app": "rust", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000347517, "requests": 1966161, "errors": 0, "non2xx": 0, "requests_per_second": 131074.36329536606, "avg_us": 762.0664548833997, "p50_us": 671, "p90_us": 1307, "p99_us": 2584, "max_us": 11885, "cpu_percent": 343.9}, {"app": "rust", "event": "memory", "idle_rss_kb": 20588, "peak_rss_kb": 25112, "binary_mb": 29, "threads_after_load": 10}]};
-const GO = "go", RUST = "rust";
-const NAMES = { [GO]: "Laravel Go", [RUST]: "Laravel for Rust" };
-const SCEN = ["light", "medium", "heavy"];
-const CONC = { light: 10, medium: 50, heavy: 100 };
+const DATA = {"generated": "2026-12-02 07:41", "host": "mintage-host-6", "env": {"os": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-44-generic", "arch": "x86_64", "cores": 8, "ram_gb": 28, "swap_gb": 8, "cpu_model": "AMD Ryzen 9 9950X", "virtualization": "KVM virtual machine", "libc": "glibc 2.43", "workdir": "/tmp/laravel-bench", "workdir_fs": "tmpfs", "open_files": 1048576, "somaxconn": 4096, "tcp_congestion": "cubic", "measured": "2026-12-01", "go_version": "1.27.4", "rust_version": "1.100.0", "laravel_go": "0.1.0", "laravel_rust": "0.1.3", "axum": "0.8.9", "tokio": "1.54.1", "measured_chirper": "2026-12-02"}, "rows": [{"app": "go", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000101086, "requests": 989591, "errors": 0, "non2xx": 0, "requests_per_second": 98958.09967215365, "avg_us": 100.26303290955556, "p50_us": 85, "p90_us": 156, "p99_us": 435, "max_us": 4146, "cpu_percent": 248.3}, {"app": "go", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000090562, "requests": 993922, "errors": 0, "non2xx": 0, "requests_per_second": 99391.29989250991, "avg_us": 99.83003998301677, "p50_us": 84, "p90_us": 156, "p99_us": 436, "max_us": 4329, "cpu_percent": 248.7}, {"app": "go", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000207117, "requests": 1510073, "errors": 0, "non2xx": 0, "requests_per_second": 151004.17244688154, "avg_us": 330.29280372538284, "p50_us": 217, "p90_us": 746, "p99_us": 1691, "max_us": 7678, "cpu_percent": 280.1}, {"app": "go", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000415685, "requests": 1533519, "errors": 0, "non2xx": 0, "requests_per_second": 153345.52565651675, "avg_us": 325.28060950011053, "p50_us": 213, "p90_us": 735, "p99_us": 1674, "max_us": 7080, "cpu_percent": 282.5}, {"app": "go", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001122565, "requests": 2226447, "errors": 0, "non2xx": 0, "requests_per_second": 148418.69269134928, "avg_us": 672.9310223867893, "p50_us": 419, "p90_us": 1639, "p99_us": 3254, "max_us": 12505, "cpu_percent": 294.7}, {"app": "go", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000996819, "requests": 2198767, "errors": 0, "non2xx": 0, "requests_per_second": 146574.72610187347, "avg_us": 681.3611987991452, "p50_us": 427, "p90_us": 1661, "p99_us": 3266, "max_us": 11794, "cpu_percent": 293.5}, {"app": "go", "event": "memory", "idle_rss_kb": 12972, "peak_rss_kb": 16492, "binary_mb": 10, "threads_after_load": 19}, {"app": "rust", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000094498, "requests": 817017, "errors": 0, "non2xx": 0, "requests_per_second": 81700.92794257113, "avg_us": 121.64071861417817, "p50_us": 109, "p90_us": 180, "p99_us": 459, "max_us": 4405, "cpu_percent": 239.9}, {"app": "rust", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000109778, "requests": 792256, "errors": 0, "non2xx": 0, "requests_per_second": 79224.73028675585, "avg_us": 125.451635582438, "p50_us": 113, "p90_us": 185, "p99_us": 477, "max_us": 3681, "cpu_percent": 238.5}, {"app": "rust", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000192965, "requests": 1193043, "errors": 0, "non2xx": 0, "requests_per_second": 119301.99788899774, "avg_us": 418.2940229312774, "p50_us": 368, "p90_us": 708, "p99_us": 1468, "max_us": 5671, "cpu_percent": 322.3}, {"app": "rust", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000146699, "requests": 1211529, "errors": 0, "non2xx": 0, "requests_per_second": 121151.12272514473, "avg_us": 411.9386164095123, "p50_us": 361, "p90_us": 697, "p99_us": 1449, "max_us": 5366, "cpu_percent": 321.2}, {"app": "rust", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001207172, "requests": 1933093, "errors": 0, "non2xx": 0, "requests_per_second": 128862.4960535276, "avg_us": 775.1657395686602, "p50_us": 686, "p90_us": 1327, "p99_us": 2613, "max_us": 10641, "cpu_percent": 345.1}, {"app": "rust", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000347517, "requests": 1966161, "errors": 0, "non2xx": 0, "requests_per_second": 131074.36329536606, "avg_us": 762.0664548833997, "p50_us": 671, "p90_us": 1307, "p99_us": 2584, "max_us": 11885, "cpu_percent": 343.9}, {"app": "rust", "event": "memory", "idle_rss_kb": 20588, "peak_rss_kb": 25112, "binary_mb": 29, "threads_after_load": 10}], "chirper": [{"event": "setup", "app_cpus": "2", "db_cpus": "3,4,5", "generator_cpus": "6,7", "mysql": "8.4.13", "db_pool": 20, "ramp_end_rps": 10000, "ramp_seconds": 1200, "steady_seconds": 300}, {"app": "go", "profile": "steady", "event": "window", "t": 0, "offered_rps": 50, "ok_rps": 49.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.72, "p90_ms": 0.92, "p99_ms": 1.21, "cpu_percent": 1.7, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 10, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.72, "p90_ms": 0.93, "p99_ms": 1.2, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 20, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.71, "p90_ms": 0.84, "p99_ms": 1.15, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 30, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.71, "p90_ms": 0.82, "p99_ms": 1.07, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 40, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.72, "p90_ms": 0.87, "p99_ms": 1.07, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 50, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.74, "p90_ms": 1.07, "p99_ms": 1.28, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 60, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.71, "p90_ms": 0.91, "p99_ms": 1.25, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 70, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.74, "p90_ms": 1.05, "p99_ms": 2.53, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 80, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.7, "p90_ms": 0.85, "p99_ms": 1.22, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 90, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.7, "p90_ms": 0.81, "p99_ms": 1.17, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 100, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.72, "p90_ms": 0.84, "p99_ms": 1.04, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 110, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.68, "p90_ms": 0.93, "p99_ms": 1.15, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 120, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.7, "p90_ms": 0.89, "p99_ms": 1.19, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 130, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.68, "p90_ms": 0.85, "p99_ms": 1.09, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 140, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.68, "p90_ms": 0.83, "p99_ms": 1.07, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 150, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.71, "p90_ms": 0.93, "p99_ms": 1.2, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 160, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.68, "p90_ms": 0.93, "p99_ms": 1.29, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 170, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.68, "p90_ms": 1.08, "p99_ms": 1.42, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 180, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.65, "p90_ms": 0.79, "p99_ms": 0.97, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 190, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.65, "p90_ms": 0.8, "p99_ms": 1.12, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 200, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.67, "p90_ms": 0.9, "p99_ms": 1.52, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 210, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.67, "p90_ms": 0.87, "p99_ms": 1.24, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 220, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.73, "p90_ms": 0.97, "p99_ms": 1.48, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 230, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.74, "p90_ms": 1.24, "p99_ms": 1.58, "cpu_percent": 1.7, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 240, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.69, "p90_ms": 0.86, "p99_ms": 1.24, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 250, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.72, "p90_ms": 0.95, "p99_ms": 1.31, "cpu_percent": 1.5, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 260, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.7, "p90_ms": 0.9, "p99_ms": 1.44, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 270, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.68, "p90_ms": 0.9, "p99_ms": 1.41, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 280, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.69, "p90_ms": 0.89, "p99_ms": 1.18, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "profile": "steady", "event": "window", "t": 290, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.73, "p90_ms": 1, "p99_ms": 1.35, "cpu_percent": 1.6, "rss_mb": 12.2}, {"app": "go", "cpu_percent": 1.6, "end_rps": 50, "event": "summary", "failed": 0, "idle_rss_mb": 12.2, "ok": 14999, "p50_ms": 0.7, "p90_ms": 0.92, "p99_ms": 1.34, "peak_at": 10, "peak_cpu_percent": 1.5, "peak_ok_rps": 50, "peak_rss_mb": 12.2, "profile": "steady", "seconds": 300, "start_rps": 50}, {"app": "go", "profile": "ramp", "event": "window", "t": 0, "offered_rps": 42.7, "ok_rps": 42.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.68, "p90_ms": 0.92, "p99_ms": 1.33, "cpu_percent": 1.3, "rss_mb": 12.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 10, "offered_rps": 126, "ok_rps": 126, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.68, "p99_ms": 0.85, "cpu_percent": 3.1, "rss_mb": 12.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 20, "offered_rps": 209.3, "ok_rps": 209.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.62, "p99_ms": 0.97, "cpu_percent": 5.4, "rss_mb": 12.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 30, "offered_rps": 292.6, "ok_rps": 292.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.52, "p90_ms": 0.66, "p99_ms": 0.91, "cpu_percent": 7.6, "rss_mb": 12.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 40, "offered_rps": 376, "ok_rps": 376, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.59, "p99_ms": 0.77, "cpu_percent": 9, "rss_mb": 12.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 50, "offered_rps": 459.3, "ok_rps": 459.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.55, "p99_ms": 0.73, "cpu_percent": 10.4, "rss_mb": 12.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 60, "offered_rps": 542.6, "ok_rps": 542.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.57, "p99_ms": 0.76, "cpu_percent": 12.7, "rss_mb": 12.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 70, "offered_rps": 625.9, "ok_rps": 625.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.55, "p99_ms": 0.74, "cpu_percent": 13.9, "rss_mb": 12.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 80, "offered_rps": 709.3, "ok_rps": 709.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.54, "p99_ms": 0.78, "cpu_percent": 15.8, "rss_mb": 12.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 90, "offered_rps": 792.6, "ok_rps": 792.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.6, "p99_ms": 0.82, "cpu_percent": 18.1, "rss_mb": 12.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 100, "offered_rps": 875.9, "ok_rps": 875.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.56, "p99_ms": 0.81, "cpu_percent": 18.5, "rss_mb": 12.5}, {"app": "go", "profile": "ramp", "event": "window", "t": 110, "offered_rps": 959.2, "ok_rps": 959.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.58, "p99_ms": 0.81, "cpu_percent": 19.3, "rss_mb": 12.5}, {"app": "go", "profile": "ramp", "event": "window", "t": 120, "offered_rps": 1042.6, "ok_rps": 1042.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.49, "p90_ms": 0.64, "p99_ms": 0.93, "cpu_percent": 22, "rss_mb": 12.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 130, "offered_rps": 1125.9, "ok_rps": 1125.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.62, "p99_ms": 0.88, "cpu_percent": 22.5, "rss_mb": 12.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 140, "offered_rps": 1209.2, "ok_rps": 1209.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.45, "p90_ms": 0.61, "p99_ms": 0.9, "cpu_percent": 20.6, "rss_mb": 12.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 150, "offered_rps": 1292.5, "ok_rps": 1292.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.62, "p99_ms": 0.94, "cpu_percent": 24.6, "rss_mb": 12.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 160, "offered_rps": 1375.9, "ok_rps": 1376, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.44, "p90_ms": 0.6, "p99_ms": 0.86, "cpu_percent": 22.1, "rss_mb": 12.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 170, "offered_rps": 1459.2, "ok_rps": 1459.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.44, "p90_ms": 0.6, "p99_ms": 1.02, "cpu_percent": 22.4, "rss_mb": 12.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 180, "offered_rps": 1542.5, "ok_rps": 1542.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.45, "p90_ms": 0.6, "p99_ms": 0.93, "cpu_percent": 21.3, "rss_mb": 12.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 190, "offered_rps": 1625.8, "ok_rps": 1625.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.43, "p90_ms": 0.57, "p99_ms": 0.87, "cpu_percent": 21, "rss_mb": 12.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 200, "offered_rps": 1709.2, "ok_rps": 1709.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.42, "p90_ms": 0.59, "p99_ms": 0.99, "cpu_percent": 21.6, "rss_mb": 12.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 210, "offered_rps": 1792.5, "ok_rps": 1792.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.41, "p90_ms": 0.57, "p99_ms": 0.96, "cpu_percent": 21.4, "rss_mb": 12.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 220, "offered_rps": 1875.8, "ok_rps": 1875.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.42, "p90_ms": 0.58, "p99_ms": 1.01, "cpu_percent": 23.9, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 230, "offered_rps": 1959.1, "ok_rps": 1959.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.43, "p90_ms": 0.62, "p99_ms": 1.02, "cpu_percent": 26.4, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 240, "offered_rps": 2042.5, "ok_rps": 2042.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.43, "p90_ms": 0.62, "p99_ms": 1.2, "cpu_percent": 24.4, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 250, "offered_rps": 2125.8, "ok_rps": 2125.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.43, "p90_ms": 0.62, "p99_ms": 1.23, "cpu_percent": 26.4, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 260, "offered_rps": 2209.1, "ok_rps": 2209.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.44, "p90_ms": 0.63, "p99_ms": 1.05, "cpu_percent": 27.3, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 270, "offered_rps": 2292.4, "ok_rps": 2292.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.69, "p99_ms": 1.74, "cpu_percent": 28.5, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 280, "offered_rps": 2375.8, "ok_rps": 2375.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.44, "p90_ms": 0.65, "p99_ms": 1.49, "cpu_percent": 27.3, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 290, "offered_rps": 2459.1, "ok_rps": 2459, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.44, "p90_ms": 0.65, "p99_ms": 1.16, "cpu_percent": 30.4, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 300, "offered_rps": 2542.4, "ok_rps": 2542.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.45, "p90_ms": 0.65, "p99_ms": 1.26, "cpu_percent": 30, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 310, "offered_rps": 2625.7, "ok_rps": 2625.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.67, "p99_ms": 1.11, "cpu_percent": 30.1, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 320, "offered_rps": 2709.1, "ok_rps": 2708.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.44, "p90_ms": 0.65, "p99_ms": 1.17, "cpu_percent": 30.6, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 330, "offered_rps": 2792.4, "ok_rps": 2792.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.43, "p90_ms": 0.65, "p99_ms": 1.38, "cpu_percent": 32.2, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 340, "offered_rps": 2875.7, "ok_rps": 2875.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.67, "p99_ms": 1.13, "cpu_percent": 33.2, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 350, "offered_rps": 2959, "ok_rps": 2959.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.7, "p99_ms": 1.23, "cpu_percent": 34.4, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 360, "offered_rps": 3042.4, "ok_rps": 3042.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.7, "p99_ms": 1.29, "cpu_percent": 36.3, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 370, "offered_rps": 3125.7, "ok_rps": 3125.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.7, "p99_ms": 1.18, "cpu_percent": 34.2, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 380, "offered_rps": 3209, "ok_rps": 3209, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.69, "p99_ms": 1.16, "cpu_percent": 34.3, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 390, "offered_rps": 3292.3, "ok_rps": 3292.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.49, "p90_ms": 0.74, "p99_ms": 1.37, "cpu_percent": 37.8, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 400, "offered_rps": 3375.7, "ok_rps": 3375.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.73, "p99_ms": 1.28, "cpu_percent": 37.8, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 410, "offered_rps": 3459, "ok_rps": 3459, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.74, "p99_ms": 1.26, "cpu_percent": 39.3, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 420, "offered_rps": 3542.3, "ok_rps": 3542.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.75, "p99_ms": 1.31, "cpu_percent": 40.3, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 430, "offered_rps": 3625.6, "ok_rps": 3625.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.76, "p99_ms": 1.39, "cpu_percent": 42.5, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 440, "offered_rps": 3709, "ok_rps": 3709, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.74, "p99_ms": 1.32, "cpu_percent": 39.5, "rss_mb": 12.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 450, "offered_rps": 3792.3, "ok_rps": 3792, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.49, "p90_ms": 0.75, "p99_ms": 1.29, "cpu_percent": 41.2, "rss_mb": 12.9}, {"app": "go", "profile": "ramp", "event": "window", "t": 460, "offered_rps": 3875.6, "ok_rps": 3875.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.5, "p90_ms": 0.78, "p99_ms": 1.51, "cpu_percent": 42.4, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 470, "offered_rps": 3958.9, "ok_rps": 3959.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.76, "p99_ms": 1.32, "cpu_percent": 42.7, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 480, "offered_rps": 4042.3, "ok_rps": 4042.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.5, "p90_ms": 0.8, "p99_ms": 1.47, "cpu_percent": 46, "rss_mb": 13.1}, {"app": "go", "profile": "ramp", "event": "window", "t": 490, "offered_rps": 4125.6, "ok_rps": 4125.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.81, "p99_ms": 1.8, "cpu_percent": 45.9, "rss_mb": 13.1}, {"app": "go", "profile": "ramp", "event": "window", "t": 500, "offered_rps": 4208.9, "ok_rps": 4208.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.49, "p90_ms": 0.78, "p99_ms": 1.32, "cpu_percent": 45.1, "rss_mb": 13}, {"app": "go", "profile": "ramp", "event": "window", "t": 510, "offered_rps": 4292.2, "ok_rps": 4292.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.81, "p99_ms": 1.38, "cpu_percent": 46.7, "rss_mb": 13.1}, {"app": "go", "profile": "ramp", "event": "window", "t": 520, "offered_rps": 4375.6, "ok_rps": 4375.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.5, "p90_ms": 0.8, "p99_ms": 1.44, "cpu_percent": 46.4, "rss_mb": 13}, {"app": "go", "profile": "ramp", "event": "window", "t": 530, "offered_rps": 4458.9, "ok_rps": 4458.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.83, "p99_ms": 1.67, "cpu_percent": 48.7, "rss_mb": 13}, {"app": "go", "profile": "ramp", "event": "window", "t": 540, "offered_rps": 4542.2, "ok_rps": 4542.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.52, "p90_ms": 0.85, "p99_ms": 1.54, "cpu_percent": 50.8, "rss_mb": 13.1}, {"app": "go", "profile": "ramp", "event": "window", "t": 550, "offered_rps": 4625.5, "ok_rps": 4625.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.5, "p90_ms": 0.8, "p99_ms": 1.34, "cpu_percent": 49.2, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 560, "offered_rps": 4708.9, "ok_rps": 4708.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.52, "p90_ms": 0.84, "p99_ms": 1.45, "cpu_percent": 50.3, "rss_mb": 13}, {"app": "go", "profile": "ramp", "event": "window", "t": 570, "offered_rps": 4792.2, "ok_rps": 4792.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.85, "p99_ms": 1.77, "cpu_percent": 49.6, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 580, "offered_rps": 4875.5, "ok_rps": 4875.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.83, "p99_ms": 1.35, "cpu_percent": 50.7, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 590, "offered_rps": 4958.8, "ok_rps": 4958.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.91, "p99_ms": 1.6, "cpu_percent": 57, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 600, "offered_rps": 5042.2, "ok_rps": 5042.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.92, "p99_ms": 1.91, "cpu_percent": 54.6, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 610, "offered_rps": 5125.5, "ok_rps": 5125.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.89, "p99_ms": 1.55, "cpu_percent": 55.9, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 620, "offered_rps": 5208.8, "ok_rps": 5208.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.88, "p99_ms": 1.51, "cpu_percent": 54.6, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 630, "offered_rps": 5292.1, "ok_rps": 5292.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.92, "p99_ms": 1.87, "cpu_percent": 55.7, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 640, "offered_rps": 5375.5, "ok_rps": 5375.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.88, "p99_ms": 1.49, "cpu_percent": 55.7, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 650, "offered_rps": 5458.8, "ok_rps": 5458.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.9, "p99_ms": 1.59, "cpu_percent": 57.1, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 660, "offered_rps": 5542.1, "ok_rps": 5541.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.52, "p90_ms": 0.9, "p99_ms": 1.79, "cpu_percent": 57, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 670, "offered_rps": 5625.4, "ok_rps": 5626.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 0.99, "p99_ms": 2.21, "cpu_percent": 62.7, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 680, "offered_rps": 5708.8, "ok_rps": 5708.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.92, "p99_ms": 1.72, "cpu_percent": 59.3, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 690, "offered_rps": 5792.1, "ok_rps": 5792.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.91, "p99_ms": 1.55, "cpu_percent": 57.6, "rss_mb": 13.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 700, "offered_rps": 5875.4, "ok_rps": 5875.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.95, "p99_ms": 2.27, "cpu_percent": 59.1, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 710, "offered_rps": 5958.7, "ok_rps": 5958.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.95, "p99_ms": 1.84, "cpu_percent": 64.4, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 720, "offered_rps": 6042.1, "ok_rps": 6042.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 0.96, "p99_ms": 1.77, "cpu_percent": 62.9, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 730, "offered_rps": 6125.4, "ok_rps": 6125.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.93, "p99_ms": 1.93, "cpu_percent": 61.2, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 740, "offered_rps": 6208.7, "ok_rps": 6208.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.93, "p99_ms": 1.81, "cpu_percent": 61.4, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 750, "offered_rps": 6292, "ok_rps": 6291.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 0.96, "p99_ms": 1.78, "cpu_percent": 63.2, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 760, "offered_rps": 6375.4, "ok_rps": 6376.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 0.97, "p99_ms": 1.83, "cpu_percent": 64.4, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 770, "offered_rps": 6458.7, "ok_rps": 6458.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.57, "p90_ms": 1.05, "p99_ms": 2.43, "cpu_percent": 66.8, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 780, "offered_rps": 6542, "ok_rps": 6542.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.57, "p90_ms": 1.05, "p99_ms": 2.52, "cpu_percent": 67.2, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 790, "offered_rps": 6625.3, "ok_rps": 6625.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 1.01, "p99_ms": 1.96, "cpu_percent": 67.3, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 800, "offered_rps": 6708.7, "ok_rps": 6708.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.99, "p99_ms": 1.85, "cpu_percent": 64.8, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 810, "offered_rps": 6792, "ok_rps": 6791.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.57, "p90_ms": 1.05, "p99_ms": 1.91, "cpu_percent": 68.7, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 820, "offered_rps": 6875.3, "ok_rps": 6875.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.57, "p90_ms": 1.08, "p99_ms": 2.48, "cpu_percent": 67.9, "rss_mb": 13.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 830, "offered_rps": 6958.6, "ok_rps": 6958.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.64, "p90_ms": 2.43, "p99_ms": 71.09, "cpu_percent": 75.6, "rss_mb": 29.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 840, "offered_rps": 7042, "ok_rps": 7041.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.6, "p90_ms": 1.4, "p99_ms": 3.46, "cpu_percent": 71.3, "rss_mb": 29.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 850, "offered_rps": 7125.3, "ok_rps": 7125.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.64, "p90_ms": 1.84, "p99_ms": 5.61, "cpu_percent": 74.7, "rss_mb": 29.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 860, "offered_rps": 7208.6, "ok_rps": 7208.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.6, "p90_ms": 1.36, "p99_ms": 3.14, "cpu_percent": 72.1, "rss_mb": 29.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 870, "offered_rps": 7291.9, "ok_rps": 7291.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.62, "p90_ms": 1.61, "p99_ms": 4.61, "cpu_percent": 74.7, "rss_mb": 29.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 880, "offered_rps": 7375.3, "ok_rps": 7375.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.67, "p90_ms": 1.99, "p99_ms": 9.41, "cpu_percent": 77.2, "rss_mb": 29.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 890, "offered_rps": 7458.6, "ok_rps": 7458.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.67, "p90_ms": 2.67, "p99_ms": 23.94, "cpu_percent": 77.9, "rss_mb": 29.7}, {"app": "go", "profile": "ramp", "event": "window", "t": 900, "offered_rps": 7541.9, "ok_rps": 7542, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.61, "p90_ms": 1.72, "p99_ms": 4.46, "cpu_percent": 76.4, "rss_mb": 29.5}, {"app": "go", "profile": "ramp", "event": "window", "t": 910, "offered_rps": 7625.2, "ok_rps": 7625, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.61, "p90_ms": 1.69, "p99_ms": 5.74, "cpu_percent": 76.4, "rss_mb": 29.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 920, "offered_rps": 7708.6, "ok_rps": 7708.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 1.31, "p99_ms": 2.87, "cpu_percent": 75.7, "rss_mb": 22.4}, {"app": "go", "profile": "ramp", "event": "window", "t": 930, "offered_rps": 7791.9, "ok_rps": 7791.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.6, "p90_ms": 1.49, "p99_ms": 5.51, "cpu_percent": 77.2, "rss_mb": 22.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 940, "offered_rps": 7875.2, "ok_rps": 7874.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.62, "p90_ms": 1.51, "p99_ms": 4.95, "cpu_percent": 81.1, "rss_mb": 22.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 950, "offered_rps": 7958.5, "ok_rps": 7958.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.67, "p90_ms": 2.27, "p99_ms": 42.21, "cpu_percent": 80.4, "rss_mb": 26.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 960, "offered_rps": 8041.9, "ok_rps": 8042, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.66, "p90_ms": 2.08, "p99_ms": 9.37, "cpu_percent": 80.7, "rss_mb": 26.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 970, "offered_rps": 8125.2, "ok_rps": 8125.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.67, "p90_ms": 2.54, "p99_ms": 26.34, "cpu_percent": 82.3, "rss_mb": 25.4}, {"app": "go", "profile": "ramp", "event": "window", "t": 980, "offered_rps": 8208.5, "ok_rps": 8207.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.61, "p90_ms": 1.72, "p99_ms": 4.6, "cpu_percent": 81.1, "rss_mb": 26.3}, {"app": "go", "profile": "ramp", "event": "window", "t": 990, "offered_rps": 8291.8, "ok_rps": 8243.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 493, "p50_ms": 0.83, "p90_ms": 95.12, "p99_ms": 318.29, "cpu_percent": 85.2, "rss_mb": 66.5}, {"app": "go", "profile": "ramp", "event": "window", "t": 1000, "offered_rps": 8375.2, "ok_rps": 8374.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.79, "p90_ms": 5.38, "p99_ms": 19.79, "cpu_percent": 85.7, "rss_mb": 62.5}, {"app": "go", "profile": "ramp", "event": "window", "t": 1010, "offered_rps": 8458.5, "ok_rps": 8459, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.79, "p90_ms": 5.1, "p99_ms": 10.98, "cpu_percent": 84.3, "rss_mb": 61.9}, {"app": "go", "profile": "ramp", "event": "window", "t": 1020, "offered_rps": 8541.8, "ok_rps": 8542.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.99, "p90_ms": 7.14, "p99_ms": 25.95, "cpu_percent": 85.2, "rss_mb": 61.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 1030, "offered_rps": 8625.1, "ok_rps": 8624.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 1.28, "p90_ms": 8.72, "p99_ms": 33.62, "cpu_percent": 88.6, "rss_mb": 61.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 1040, "offered_rps": 8708.5, "ok_rps": 8708.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.84, "p90_ms": 6.06, "p99_ms": 18.21, "cpu_percent": 85.4, "rss_mb": 62.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 1050, "offered_rps": 8791.8, "ok_rps": 8791.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 1.06, "p90_ms": 6.39, "p99_ms": 17.17, "cpu_percent": 88.1, "rss_mb": 61.1}, {"app": "go", "profile": "ramp", "event": "window", "t": 1060, "offered_rps": 8875.1, "ok_rps": 8875.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 1.21, "p90_ms": 7.36, "p99_ms": 29.05, "cpu_percent": 88.1, "rss_mb": 61.4}, {"app": "go", "profile": "ramp", "event": "window", "t": 1070, "offered_rps": 8958.4, "ok_rps": 8556.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 4017, "p50_ms": 57.23, "p90_ms": 253.12, "p99_ms": 453.29, "cpu_percent": 95.1, "rss_mb": 83.2}, {"app": "go", "profile": "ramp", "event": "window", "t": 1080, "offered_rps": 9041.8, "ok_rps": 9042.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 2.75, "p90_ms": 57.74, "p99_ms": 169.26, "cpu_percent": 91.6, "rss_mb": 60.5}, {"app": "go", "profile": "ramp", "event": "window", "t": 1090, "offered_rps": 9125.1, "ok_rps": 9125, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 1.07, "p90_ms": 5.72, "p99_ms": 12.3, "cpu_percent": 88.3, "rss_mb": 60.9}, {"app": "go", "profile": "ramp", "event": "window", "t": 1100, "offered_rps": 9208.4, "ok_rps": 9208, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 1.65, "p90_ms": 8.69, "p99_ms": 187.32, "cpu_percent": 89.3, "rss_mb": 70}, {"app": "go", "profile": "ramp", "event": "window", "t": 1110, "offered_rps": 9291.7, "ok_rps": 8998.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 2934, "p50_ms": 140.11, "p90_ms": 286.47, "p99_ms": 459.8, "cpu_percent": 99.5, "rss_mb": 83.5}, {"app": "go", "profile": "ramp", "event": "window", "t": 1120, "offered_rps": 9375.1, "ok_rps": 8766, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 6089, "p50_ms": 143.49, "p90_ms": 298.34, "p99_ms": 484.3, "cpu_percent": 99.8, "rss_mb": 83.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 1130, "offered_rps": 9458.4, "ok_rps": 8674, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 7847, "p50_ms": 139.99, "p90_ms": 297.13, "p99_ms": 494.51, "cpu_percent": 99.1, "rss_mb": 84.1}, {"app": "go", "profile": "ramp", "event": "window", "t": 1140, "offered_rps": 9541.7, "ok_rps": 9030.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 5113, "p50_ms": 142.1, "p90_ms": 291.43, "p99_ms": 469.4, "cpu_percent": 99.7, "rss_mb": 84.1}, {"app": "go", "profile": "ramp", "event": "window", "t": 1150, "offered_rps": 9625, "ok_rps": 8949.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 6686, "p50_ms": 143.68, "p90_ms": 295.23, "p99_ms": 471, "cpu_percent": 99.7, "rss_mb": 84.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 1160, "offered_rps": 9708.4, "ok_rps": 9099.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 6158, "p50_ms": 140.72, "p90_ms": 287.43, "p99_ms": 466.93, "cpu_percent": 99.5, "rss_mb": 84.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 1170, "offered_rps": 9791.7, "ok_rps": 8938.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 8528, "p50_ms": 144.9, "p90_ms": 295.32, "p99_ms": 471.12, "cpu_percent": 98.7, "rss_mb": 84.6}, {"app": "go", "profile": "ramp", "event": "window", "t": 1180, "offered_rps": 9875, "ok_rps": 8975.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 8984, "p50_ms": 144.33, "p90_ms": 295.17, "p99_ms": 470.52, "cpu_percent": 99.7, "rss_mb": 84.8}, {"app": "go", "profile": "ramp", "event": "window", "t": 1190, "offered_rps": 9958.3, "ok_rps": 8701, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 12578, "p50_ms": 147.78, "p90_ms": 306.43, "p99_ms": 493.3, "cpu_percent": 99.8, "rss_mb": 81.9}, {"app": "go", "cpu_percent": 53.4, "end_rps": 10000, "event": "summary", "failed": 0, "idle_rss_mb": 12.2, "ok": 5931169, "p50_ms": 0.62, "p90_ms": 103.59, "p99_ms": 326.74, "peak_at": 1100, "peak_cpu_percent": 89.3, "peak_ok_rps": 9208, "peak_rss_mb": 84.8, "profile": "ramp", "seconds": 1200, "start_rps": 1}, {"app": "go", "event": "process", "peak_rss_kb": 88772, "binary_mb": 11, "threads": 7}, {"app": "rust", "profile": "steady", "event": "window", "t": 0, "offered_rps": 50, "ok_rps": 49.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.11, "p99_ms": 1.63, "cpu_percent": 2, "rss_mb": 26.4}, {"app": "rust", "profile": "steady", "event": "window", "t": 10, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.91, "p90_ms": 1.13, "p99_ms": 1.55, "cpu_percent": 2, "rss_mb": 26.4}, {"app": "rust", "profile": "steady", "event": "window", "t": 20, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.93, "p90_ms": 1.45, "p99_ms": 1.87, "cpu_percent": 2.2, "rss_mb": 26.4}, {"app": "rust", "profile": "steady", "event": "window", "t": 30, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.86, "p90_ms": 1.11, "p99_ms": 1.52, "cpu_percent": 1.8, "rss_mb": 26.4}, {"app": "rust", "profile": "steady", "event": "window", "t": 40, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.16, "p99_ms": 1.61, "cpu_percent": 2.1, "rss_mb": 26.4}, {"app": "rust", "profile": "steady", "event": "window", "t": 50, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.86, "p90_ms": 1.03, "p99_ms": 1.46, "cpu_percent": 1.8, "rss_mb": 26.4}, {"app": "rust", "profile": "steady", "event": "window", "t": 60, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.87, "p90_ms": 1.04, "p99_ms": 1.49, "cpu_percent": 2, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 70, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.09, "p99_ms": 1.56, "cpu_percent": 2, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 80, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.38, "p99_ms": 1.92, "cpu_percent": 2.1, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 90, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.11, "p99_ms": 1.33, "cpu_percent": 2.1, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 100, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.13, "p99_ms": 1.62, "cpu_percent": 2.3, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 110, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.07, "p99_ms": 1.44, "cpu_percent": 1.8, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 120, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.88, "p90_ms": 1.03, "p99_ms": 1.48, "cpu_percent": 2, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 130, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.87, "p90_ms": 1.18, "p99_ms": 1.8, "cpu_percent": 2.1, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 140, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.92, "p90_ms": 1.33, "p99_ms": 1.7, "cpu_percent": 2.2, "rss_mb": 26.5}, {"app": "rust", "profile": "steady", "event": "window", "t": 150, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.05, "p99_ms": 1.4, "cpu_percent": 1.9, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 160, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.91, "p90_ms": 1.06, "p99_ms": 1.47, "cpu_percent": 2, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 170, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.93, "p90_ms": 1.07, "p99_ms": 1.49, "cpu_percent": 1.9, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 180, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.08, "p99_ms": 1.63, "cpu_percent": 2, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 190, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.12, "p99_ms": 1.62, "cpu_percent": 2.1, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 200, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 1, "p90_ms": 1.52, "p99_ms": 1.94, "cpu_percent": 2.3, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 210, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.97, "p90_ms": 1.46, "p99_ms": 1.95, "cpu_percent": 2.3, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 220, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.14, "p99_ms": 1.49, "cpu_percent": 2.1, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 230, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.06, "p99_ms": 1.44, "cpu_percent": 1.9, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 240, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.91, "p90_ms": 1.08, "p99_ms": 1.59, "cpu_percent": 2.1, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 250, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.87, "p90_ms": 1.05, "p99_ms": 1.43, "cpu_percent": 2, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 260, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.32, "p99_ms": 1.77, "cpu_percent": 2, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 270, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.19, "p99_ms": 1.49, "cpu_percent": 2, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 280, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.9, "p90_ms": 1.12, "p99_ms": 1.48, "cpu_percent": 2.1, "rss_mb": 26.6}, {"app": "rust", "profile": "steady", "event": "window", "t": 290, "offered_rps": 50, "ok_rps": 50, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.11, "p99_ms": 1.52, "cpu_percent": 2.1, "rss_mb": 26.6}, {"app": "rust", "cpu_percent": 2, "end_rps": 50, "event": "summary", "failed": 0, "idle_rss_mb": 26.4, "ok": 14999, "p50_ms": 0.9, "p90_ms": 1.16, "p99_ms": 1.67, "peak_at": 10, "peak_cpu_percent": 2, "peak_ok_rps": 50, "peak_rss_mb": 26.6, "profile": "steady", "seconds": 300, "start_rps": 50}, {"app": "rust", "profile": "ramp", "event": "window", "t": 0, "offered_rps": 42.7, "ok_rps": 42.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.89, "p90_ms": 1.15, "p99_ms": 1.49, "cpu_percent": 1.8, "rss_mb": 26.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 10, "offered_rps": 126, "ok_rps": 126, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.75, "p90_ms": 0.9, "p99_ms": 1.12, "cpu_percent": 4.3, "rss_mb": 26.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 20, "offered_rps": 209.3, "ok_rps": 209.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.75, "p90_ms": 1, "p99_ms": 2.36, "cpu_percent": 7.3, "rss_mb": 26.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 30, "offered_rps": 292.6, "ok_rps": 292.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.65, "p90_ms": 0.86, "p99_ms": 1.09, "cpu_percent": 8.9, "rss_mb": 26.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 40, "offered_rps": 376, "ok_rps": 376, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.63, "p90_ms": 0.81, "p99_ms": 1.03, "cpu_percent": 11.2, "rss_mb": 26.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 50, "offered_rps": 459.3, "ok_rps": 459.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.6, "p90_ms": 0.71, "p99_ms": 0.92, "cpu_percent": 12.6, "rss_mb": 26.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 60, "offered_rps": 542.6, "ok_rps": 542.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.61, "p90_ms": 0.75, "p99_ms": 1, "cpu_percent": 15.8, "rss_mb": 26.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 70, "offered_rps": 625.9, "ok_rps": 625.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.6, "p90_ms": 0.7, "p99_ms": 0.88, "cpu_percent": 16.8, "rss_mb": 26.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 80, "offered_rps": 709.3, "ok_rps": 709.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.7, "p99_ms": 0.89, "cpu_percent": 18.2, "rss_mb": 26.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 90, "offered_rps": 792.6, "ok_rps": 792.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.66, "p99_ms": 0.98, "cpu_percent": 18.8, "rss_mb": 26.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 100, "offered_rps": 875.9, "ok_rps": 875.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.69, "p99_ms": 0.92, "cpu_percent": 21.4, "rss_mb": 26.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 110, "offered_rps": 959.2, "ok_rps": 959.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.52, "p90_ms": 0.69, "p99_ms": 1, "cpu_percent": 21.6, "rss_mb": 27.1}, {"app": "rust", "profile": "ramp", "event": "window", "t": 120, "offered_rps": 1042.6, "ok_rps": 1042.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.7, "p99_ms": 0.96, "cpu_percent": 20.2, "rss_mb": 27.1}, {"app": "rust", "profile": "ramp", "event": "window", "t": 130, "offered_rps": 1125.9, "ok_rps": 1126, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.71, "p99_ms": 0.98, "cpu_percent": 23.2, "rss_mb": 27.1}, {"app": "rust", "profile": "ramp", "event": "window", "t": 140, "offered_rps": 1209.2, "ok_rps": 1209.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.52, "p90_ms": 0.7, "p99_ms": 1.02, "cpu_percent": 24.5, "rss_mb": 27.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 150, "offered_rps": 1292.5, "ok_rps": 1292.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.52, "p90_ms": 0.68, "p99_ms": 0.98, "cpu_percent": 26, "rss_mb": 27.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 160, "offered_rps": 1375.9, "ok_rps": 1375.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.61, "p99_ms": 0.89, "cpu_percent": 21.7, "rss_mb": 27.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 170, "offered_rps": 1459.2, "ok_rps": 1459.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.6, "p99_ms": 0.97, "cpu_percent": 23.6, "rss_mb": 27.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 180, "offered_rps": 1542.5, "ok_rps": 1542.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.47, "p90_ms": 0.62, "p99_ms": 1.01, "cpu_percent": 24.2, "rss_mb": 27.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 190, "offered_rps": 1625.8, "ok_rps": 1625.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.47, "p90_ms": 0.63, "p99_ms": 0.95, "cpu_percent": 24.5, "rss_mb": 27.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 200, "offered_rps": 1709.2, "ok_rps": 1709.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.5, "p90_ms": 0.69, "p99_ms": 1.06, "cpu_percent": 27.9, "rss_mb": 27.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 210, "offered_rps": 1792.5, "ok_rps": 1792.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.47, "p90_ms": 0.65, "p99_ms": 1.38, "cpu_percent": 26.9, "rss_mb": 27.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 220, "offered_rps": 1875.8, "ok_rps": 1876, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.47, "p90_ms": 0.64, "p99_ms": 1.06, "cpu_percent": 27.5, "rss_mb": 27.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 230, "offered_rps": 1959.1, "ok_rps": 1959, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.62, "p99_ms": 1, "cpu_percent": 27.2, "rss_mb": 27.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 240, "offered_rps": 2042.5, "ok_rps": 2042.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.68, "p99_ms": 1.13, "cpu_percent": 28.8, "rss_mb": 27.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 250, "offered_rps": 2125.8, "ok_rps": 2125.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.46, "p90_ms": 0.64, "p99_ms": 1.02, "cpu_percent": 29.1, "rss_mb": 27.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 260, "offered_rps": 2209.1, "ok_rps": 2209, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.48, "p90_ms": 0.69, "p99_ms": 1.39, "cpu_percent": 31.9, "rss_mb": 28.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 270, "offered_rps": 2292.4, "ok_rps": 2292.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.76, "p99_ms": 1.5, "cpu_percent": 34.3, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 280, "offered_rps": 2375.8, "ok_rps": 2376, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.5, "p90_ms": 0.71, "p99_ms": 1.3, "cpu_percent": 33.1, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 290, "offered_rps": 2459.1, "ok_rps": 2459.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.71, "p99_ms": 1.22, "cpu_percent": 35, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 300, "offered_rps": 2542.4, "ok_rps": 2542.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.71, "p99_ms": 1.4, "cpu_percent": 35.6, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 310, "offered_rps": 2625.7, "ok_rps": 2625.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.51, "p90_ms": 0.74, "p99_ms": 1.46, "cpu_percent": 36.8, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 320, "offered_rps": 2709.1, "ok_rps": 2709.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.77, "p99_ms": 1.53, "cpu_percent": 39.7, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 330, "offered_rps": 2792.4, "ok_rps": 2792.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.78, "p99_ms": 1.39, "cpu_percent": 40.1, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 340, "offered_rps": 2875.7, "ok_rps": 2875.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.77, "p99_ms": 1.5, "cpu_percent": 39.9, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 350, "offered_rps": 2959, "ok_rps": 2958.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.77, "p99_ms": 1.55, "cpu_percent": 40.3, "rss_mb": 28.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 360, "offered_rps": 3042.4, "ok_rps": 3042.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.8, "p99_ms": 1.47, "cpu_percent": 43.5, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 370, "offered_rps": 3125.7, "ok_rps": 3125.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.76, "p99_ms": 1.29, "cpu_percent": 42.7, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 380, "offered_rps": 3209, "ok_rps": 3209.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.81, "p99_ms": 1.88, "cpu_percent": 43.9, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 390, "offered_rps": 3292.3, "ok_rps": 3292.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.8, "p99_ms": 1.31, "cpu_percent": 44.5, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 400, "offered_rps": 3375.7, "ok_rps": 3375.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.77, "p99_ms": 1.33, "cpu_percent": 44.9, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 410, "offered_rps": 3459, "ok_rps": 3459.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.53, "p90_ms": 0.79, "p99_ms": 1.47, "cpu_percent": 46.2, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 420, "offered_rps": 3542.3, "ok_rps": 3542.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.81, "p99_ms": 1.58, "cpu_percent": 46.6, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 430, "offered_rps": 3625.6, "ok_rps": 3625.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.54, "p90_ms": 0.82, "p99_ms": 1.43, "cpu_percent": 49.7, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 440, "offered_rps": 3709, "ok_rps": 3708.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.85, "p99_ms": 1.8, "cpu_percent": 50.1, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 450, "offered_rps": 3792.3, "ok_rps": 3792.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.84, "p99_ms": 1.47, "cpu_percent": 51.8, "rss_mb": 29.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 460, "offered_rps": 3875.6, "ok_rps": 3875.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.84, "p99_ms": 1.37, "cpu_percent": 50.4, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 470, "offered_rps": 3958.9, "ok_rps": 3958.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 0.84, "p99_ms": 1.51, "cpu_percent": 51.8, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 480, "offered_rps": 4042.3, "ok_rps": 4042.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.55, "p90_ms": 0.85, "p99_ms": 1.48, "cpu_percent": 53.1, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 490, "offered_rps": 4125.6, "ok_rps": 4125.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 0.85, "p99_ms": 1.34, "cpu_percent": 53.8, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 500, "offered_rps": 4208.9, "ok_rps": 4209.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.56, "p90_ms": 0.89, "p99_ms": 1.54, "cpu_percent": 55.4, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 510, "offered_rps": 4292.2, "ok_rps": 4292.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 0.9, "p99_ms": 1.38, "cpu_percent": 56.4, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 520, "offered_rps": 4375.6, "ok_rps": 4375.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 0.9, "p99_ms": 1.42, "cpu_percent": 56.6, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 530, "offered_rps": 4458.9, "ok_rps": 4458.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 0.91, "p99_ms": 1.6, "cpu_percent": 57.2, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 540, "offered_rps": 4542.2, "ok_rps": 4542.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 0.93, "p99_ms": 1.55, "cpu_percent": 59.5, "rss_mb": 30.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 550, "offered_rps": 4625.5, "ok_rps": 4625.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 0.93, "p99_ms": 1.77, "cpu_percent": 60.8, "rss_mb": 30.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 560, "offered_rps": 4708.9, "ok_rps": 4708.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.57, "p90_ms": 0.98, "p99_ms": 1.84, "cpu_percent": 63, "rss_mb": 30.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 570, "offered_rps": 4792.2, "ok_rps": 4792.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 0.98, "p99_ms": 2.23, "cpu_percent": 61.9, "rss_mb": 30.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 580, "offered_rps": 4875.5, "ok_rps": 4875.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 0.95, "p99_ms": 1.6, "cpu_percent": 60.9, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 590, "offered_rps": 4958.8, "ok_rps": 4958.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 0.95, "p99_ms": 1.41, "cpu_percent": 61.3, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 600, "offered_rps": 5042.2, "ok_rps": 5042.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 0.99, "p99_ms": 1.59, "cpu_percent": 63, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 610, "offered_rps": 5125.5, "ok_rps": 5125.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 1, "p99_ms": 1.74, "cpu_percent": 63.9, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 620, "offered_rps": 5208.8, "ok_rps": 5208.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 1.02, "p99_ms": 1.7, "cpu_percent": 65.6, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 630, "offered_rps": 5292.1, "ok_rps": 5292, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 1.04, "p99_ms": 2.06, "cpu_percent": 68.2, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 640, "offered_rps": 5375.5, "ok_rps": 5375.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 1.03, "p99_ms": 1.91, "cpu_percent": 67.6, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 650, "offered_rps": 5458.8, "ok_rps": 5458.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.59, "p90_ms": 1.08, "p99_ms": 2.61, "cpu_percent": 69.2, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 660, "offered_rps": 5542.1, "ok_rps": 5542.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.57, "p90_ms": 1.05, "p99_ms": 1.68, "cpu_percent": 68.6, "rss_mb": 31.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 670, "offered_rps": 5625.4, "ok_rps": 5625.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.58, "p90_ms": 1.05, "p99_ms": 2.11, "cpu_percent": 69.3, "rss_mb": 31.5}, {"app": "rust", "profile": "ramp", "event": "window", "t": 680, "offered_rps": 5708.8, "ok_rps": 5535.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 1733, "p50_ms": 185.97, "p90_ms": 303.99, "p99_ms": 336.75, "cpu_percent": 91.5, "rss_mb": 179.1}, {"app": "rust", "profile": "ramp", "event": "window", "t": 690, "offered_rps": 5792.1, "ok_rps": 5752.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 400, "p50_ms": 210, "p90_ms": 279.41, "p99_ms": 287.37, "cpu_percent": 99.9, "rss_mb": 179.5}, {"app": "rust", "profile": "ramp", "event": "window", "t": 700, "offered_rps": 5875.4, "ok_rps": 5839.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 358, "p50_ms": 214.02, "p90_ms": 276.2, "p99_ms": 288.32, "cpu_percent": 99.8, "rss_mb": 181.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 710, "offered_rps": 5958.7, "ok_rps": 5958.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 8.49, "p90_ms": 166.55, "p99_ms": 171.22, "cpu_percent": 89.4, "rss_mb": 181.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 720, "offered_rps": 6042.1, "ok_rps": 6042.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.61, "p90_ms": 1.58, "p99_ms": 4.55, "cpu_percent": 78.5, "rss_mb": 181.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 730, "offered_rps": 6125.4, "ok_rps": 6125.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 0, "p50_ms": 0.6, "p90_ms": 1.54, "p99_ms": 6.71, "cpu_percent": 79.1, "rss_mb": 181.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 740, "offered_rps": 6208.7, "ok_rps": 6176.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 326, "p50_ms": 42.62, "p90_ms": 216.65, "p99_ms": 285.98, "cpu_percent": 91.4, "rss_mb": 181.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 750, "offered_rps": 6292, "ok_rps": 5804.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 4876, "p50_ms": 268.88, "p90_ms": 287.47, "p99_ms": 343.5, "cpu_percent": 99.9, "rss_mb": 182}, {"app": "rust", "profile": "ramp", "event": "window", "t": 760, "offered_rps": 6375.4, "ok_rps": 5912.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 4633, "p50_ms": 262.96, "p90_ms": 285.62, "p99_ms": 313.07, "cpu_percent": 99.7, "rss_mb": 182.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 770, "offered_rps": 6458.7, "ok_rps": 5928.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 5302, "p50_ms": 264.1, "p90_ms": 284.34, "p99_ms": 296.24, "cpu_percent": 99.7, "rss_mb": 182.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 780, "offered_rps": 6542, "ok_rps": 5664.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 8774, "p50_ms": 276.33, "p90_ms": 299.49, "p99_ms": 342.4, "cpu_percent": 99.6, "rss_mb": 183.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 790, "offered_rps": 6625.3, "ok_rps": 5674.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 9503, "p50_ms": 278.2, "p90_ms": 296.06, "p99_ms": 316.28, "cpu_percent": 99.8, "rss_mb": 182.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 800, "offered_rps": 6708.7, "ok_rps": 5441.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 12673, "p50_ms": 280.4, "p90_ms": 318.21, "p99_ms": 371.31, "cpu_percent": 99.9, "rss_mb": 182.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 810, "offered_rps": 6792, "ok_rps": 5985.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 8069, "p50_ms": 263.44, "p90_ms": 279.99, "p99_ms": 305.89, "cpu_percent": 99.9, "rss_mb": 182.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 820, "offered_rps": 6875.3, "ok_rps": 5803.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 10720, "p50_ms": 271.51, "p90_ms": 289.54, "p99_ms": 301.88, "cpu_percent": 100, "rss_mb": 182.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 830, "offered_rps": 6958.6, "ok_rps": 5623.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 13353, "p50_ms": 279.3, "p90_ms": 298.66, "p99_ms": 347.35, "cpu_percent": 99.9, "rss_mb": 183.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 840, "offered_rps": 7042, "ok_rps": 5890.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 11511, "p50_ms": 268.83, "p90_ms": 284.77, "p99_ms": 293.01, "cpu_percent": 99.8, "rss_mb": 182.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 850, "offered_rps": 7125.3, "ok_rps": 5969.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 11557, "p50_ms": 262.9, "p90_ms": 280.51, "p99_ms": 297.92, "cpu_percent": 99.8, "rss_mb": 182.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 860, "offered_rps": 7208.6, "ok_rps": 5649.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 15597, "p50_ms": 272.3, "p90_ms": 314.21, "p99_ms": 340.29, "cpu_percent": 99.8, "rss_mb": 182.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 870, "offered_rps": 7291.9, "ok_rps": 5507.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 17840, "p50_ms": 284.66, "p90_ms": 303.88, "p99_ms": 337.59, "cpu_percent": 99.9, "rss_mb": 182.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 880, "offered_rps": 7375.3, "ok_rps": 5624.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 17509, "p50_ms": 282.39, "p90_ms": 295.32, "p99_ms": 317.16, "cpu_percent": 100, "rss_mb": 182.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 890, "offered_rps": 7458.6, "ok_rps": 5450.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 20084, "p50_ms": 292.35, "p90_ms": 299.88, "p99_ms": 312.93, "cpu_percent": 99.6, "rss_mb": 182.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 900, "offered_rps": 7541.9, "ok_rps": 5188.9, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 23527, "p50_ms": 302.06, "p90_ms": 324.87, "p99_ms": 354.75, "cpu_percent": 100, "rss_mb": 182.5}, {"app": "rust", "profile": "ramp", "event": "window", "t": 910, "offered_rps": 7625.2, "ok_rps": 5408.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 22166, "p50_ms": 290.76, "p90_ms": 308.35, "p99_ms": 352.87, "cpu_percent": 99.9, "rss_mb": 182.6}, {"app": "rust", "profile": "ramp", "event": "window", "t": 920, "offered_rps": 7708.6, "ok_rps": 5447.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 22617, "p50_ms": 280.04, "p90_ms": 329.9, "p99_ms": 409.26, "cpu_percent": 99.9, "rss_mb": 183.2}, {"app": "rust", "profile": "ramp", "event": "window", "t": 930, "offered_rps": 7791.9, "ok_rps": 5833.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 19582, "p50_ms": 261.03, "p90_ms": 298.77, "p99_ms": 351.46, "cpu_percent": 99.9, "rss_mb": 183.5}, {"app": "rust", "profile": "ramp", "event": "window", "t": 940, "offered_rps": 7875.2, "ok_rps": 5637.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 22375, "p50_ms": 277.49, "p90_ms": 300.36, "p99_ms": 308.03, "cpu_percent": 99.9, "rss_mb": 183.1}, {"app": "rust", "profile": "ramp", "event": "window", "t": 950, "offered_rps": 7958.5, "ok_rps": 5792, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 21666, "p50_ms": 274.4, "p90_ms": 283.36, "p99_ms": 289.66, "cpu_percent": 99.8, "rss_mb": 183.1}, {"app": "rust", "profile": "ramp", "event": "window", "t": 960, "offered_rps": 8041.9, "ok_rps": 5809.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 22323, "p50_ms": 272.89, "p90_ms": 283.79, "p99_ms": 298.53, "cpu_percent": 99.9, "rss_mb": 183.1}, {"app": "rust", "profile": "ramp", "event": "window", "t": 970, "offered_rps": 8125.2, "ok_rps": 5645.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 24796, "p50_ms": 279.52, "p90_ms": 295.37, "p99_ms": 304.95, "cpu_percent": 99.5, "rss_mb": 183}, {"app": "rust", "profile": "ramp", "event": "window", "t": 980, "offered_rps": 8208.5, "ok_rps": 5332.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 28761, "p50_ms": 295.69, "p90_ms": 322.54, "p99_ms": 357.26, "cpu_percent": 99.8, "rss_mb": 183.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 990, "offered_rps": 8291.8, "ok_rps": 5476.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 28158, "p50_ms": 285.53, "p90_ms": 308.81, "p99_ms": 319.07, "cpu_percent": 100, "rss_mb": 185.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1000, "offered_rps": 8375.2, "ok_rps": 5679.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 26948, "p50_ms": 277.51, "p90_ms": 298.22, "p99_ms": 310.24, "cpu_percent": 99.8, "rss_mb": 185}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1010, "offered_rps": 8458.5, "ok_rps": 5685.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 27736, "p50_ms": 279.31, "p90_ms": 292.95, "p99_ms": 300.92, "cpu_percent": 99.7, "rss_mb": 184.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1020, "offered_rps": 8541.8, "ok_rps": 5672.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 28696, "p50_ms": 278.55, "p90_ms": 291.87, "p99_ms": 303.1, "cpu_percent": 99.9, "rss_mb": 183.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1030, "offered_rps": 8625.1, "ok_rps": 5933.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 26917, "p50_ms": 262.96, "p90_ms": 285.13, "p99_ms": 308.82, "cpu_percent": 99.8, "rss_mb": 183.5}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1040, "offered_rps": 8708.5, "ok_rps": 5808.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 28997, "p50_ms": 261.83, "p90_ms": 312.93, "p99_ms": 337.97, "cpu_percent": 99.8, "rss_mb": 183.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1050, "offered_rps": 8791.8, "ok_rps": 6091.8, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 27002, "p50_ms": 257.13, "p90_ms": 270.28, "p99_ms": 313.31, "cpu_percent": 99.9, "rss_mb": 183.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1060, "offered_rps": 8875.1, "ok_rps": 5959.1, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 29158, "p50_ms": 266.26, "p90_ms": 277.58, "p99_ms": 303, "cpu_percent": 99.8, "rss_mb": 183.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1070, "offered_rps": 8958.4, "ok_rps": 5813.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 31453, "p50_ms": 271.27, "p90_ms": 289.98, "p99_ms": 306.68, "cpu_percent": 99.2, "rss_mb": 183.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1080, "offered_rps": 9041.8, "ok_rps": 5897.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 31440, "p50_ms": 267.47, "p90_ms": 285.18, "p99_ms": 291.08, "cpu_percent": 99.9, "rss_mb": 185.3}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1090, "offered_rps": 9125.1, "ok_rps": 6126.4, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 29988, "p50_ms": 257.04, "p90_ms": 273.66, "p99_ms": 283.52, "cpu_percent": 99.8, "rss_mb": 184.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1100, "offered_rps": 9208.4, "ok_rps": 5419.6, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 37890, "p50_ms": 277.82, "p90_ms": 336.84, "p99_ms": 371.74, "cpu_percent": 99.8, "rss_mb": 184.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1110, "offered_rps": 9291.7, "ok_rps": 5609.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 36819, "p50_ms": 281.59, "p90_ms": 298.7, "p99_ms": 327.39, "cpu_percent": 99.8, "rss_mb": 184.9}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1120, "offered_rps": 9375.1, "ok_rps": 5946.2, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 34288, "p50_ms": 263.68, "p90_ms": 281.4, "p99_ms": 303.96, "cpu_percent": 99.7, "rss_mb": 183.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1130, "offered_rps": 9458.4, "ok_rps": 5652.7, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 38058, "p50_ms": 275.45, "p90_ms": 302.11, "p99_ms": 323.51, "cpu_percent": 99.9, "rss_mb": 183.7}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1140, "offered_rps": 9541.7, "ok_rps": 5949.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 35924, "p50_ms": 263.15, "p90_ms": 280.89, "p99_ms": 314.44, "cpu_percent": 99.8, "rss_mb": 183.5}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1150, "offered_rps": 9625, "ok_rps": 5859.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 37658, "p50_ms": 268.88, "p90_ms": 282.83, "p99_ms": 328.48, "cpu_percent": 99.9, "rss_mb": 183.4}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1160, "offered_rps": 9708.4, "ok_rps": 5982, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 37263, "p50_ms": 258.28, "p90_ms": 290.81, "p99_ms": 328.54, "cpu_percent": 99.9, "rss_mb": 184.2}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1170, "offered_rps": 9791.7, "ok_rps": 5889.3, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 39023, "p50_ms": 269.55, "p90_ms": 284.4, "p99_ms": 307.52, "cpu_percent": 99.9, "rss_mb": 183.8}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1180, "offered_rps": 9875, "ok_rps": 5913, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 39620, "p50_ms": 267.77, "p90_ms": 281.81, "p99_ms": 294.62, "cpu_percent": 99.8, "rss_mb": 183.5}, {"app": "rust", "profile": "ramp", "event": "window", "t": 1190, "offered_rps": 9958.3, "ok_rps": 5866.5, "failed": 0, "status_5xx": 0, "timeouts": 0, "errors": 0, "other": 0, "dropped": 40921, "p50_ms": 269.39, "p90_ms": 281.93, "p99_ms": 313.97, "cpu_percent": 101.9, "rss_mb": 183.4}, {"app": "rust", "cpu_percent": 65, "end_rps": 10000, "event": "summary", "failed": 0, "idle_rss_mb": 26.6, "ok": 4924011, "p50_ms": 183.54, "p90_ms": 290.06, "p99_ms": 326.03, "peak_at": 730, "peak_cpu_percent": 79.1, "peak_ok_rps": 6125.2, "peak_rss_mb": 185.3, "profile": "ramp", "seconds": 1200, "start_rps": 1}, {"app": "rust", "event": "process", "peak_rss_kb": 189656, "binary_mb": 46, "threads": 3}]};
+const ENV = DATA.env || {};
+const APPS = [
+  { id: "go", name: "Laravel Go", mod: "go" },
+  { id: "rust", name: "Laravel for Rust", mod: "rust" },
+];
+const runs = DATA.rows.filter(r => "scenario" in r);
+const mem = Object.fromEntries(DATA.rows.filter(r => r.event === "memory").map(r => [r.app, r]));
+const CONNS = [...new Set(runs.map(r => r.concurrency))].sort((a, b) => a - b);
+const TOP = CONNS[CONNS.length - 1], MID = CONNS[Math.floor(CONNS.length / 2)];
 
-const scenRows = DATA.rows.filter(r => "scenario" in r);
-const memRows = DATA.rows.filter(r => r.event === "memory");
-
-function agg(app, scenario, key) {
-  const rs = scenRows.filter(r => r.app === app && r.scenario === scenario);
+function mean(app, conns, key) {
+  const rs = runs.filter(r => r.app === app && r.concurrency === conns);
   return rs.reduce((a, r) => a + r[key], 0) / rs.length;
 }
+const num = (n, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+const loose = (n, d = 1) => n.toLocaleString("en-US", { maximumFractionDigits: d });
+const list = xs => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
 
-function fmt(n, d = 0) {
-  return n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: 0 });
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+function svg(tag, attrs, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (text != null) node.textContent = text;
+  return node;
 }
 
-/* ---- grouped bar chart (inline SVG) ---- */
-function barChart(elId, categories, series, opts) {
-  const o = Object.assign({ unit: "", fmt: n => fmt(n) }, opts || {});
-  const W = 980, H = 300, padL = 60, padR = 20, padT = 28, padB = 40;
-  const max = Math.max(...series.flatMap(s => s.values)) * 1.18;
-  const iw = W - padL - padR, ih = H - padT - padB;
-  const group = iw / categories.length;
-  const bar = Math.min(72, (group * 0.62) / series.length);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
-  for (let i = 0; i <= 4; i++) {
-    const y = padT + ih - (ih * i) / 4;
-    const v = (max * i) / 4;
-    svg += `<line class="grid-line" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`;
-    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end">${o.fmtShort ? o.fmtShort(v) : fmt(v)}</text>`;
-  }
-  categories.forEach((cat, ci) => {
-    const gx = padL + group * ci + group / 2;
-    series.forEach((s, si) => {
-      const v = s.values[ci];
-      const h = (v / max) * ih;
-      const x = gx - (series.length * bar) / 2 + si * bar;
-      const y = padT + ih - h;
-      svg += `<rect x="${x}" y="${y}" width="${bar - 6}" height="${h}" rx="4" fill="var(${s.color})"><title>${s.name} · ${cat}: ${o.fmt(v)}${o.unit}</title></rect>`;
-      svg += `<text class="val" x="${x + (bar - 6) / 2}" y="${y - 7}" text-anchor="middle">${o.fmtShort ? o.fmtShort(v) : fmt(v)}</text>`;
+/* Which framework is ahead on a pair of values, and by how much. */
+function lead(values, better) {
+  const [a, b] = values;
+  if (a === b) return null;
+  const first = better === "high" ? a > b : a < b;
+  const win = first ? a : b, lose = first ? b : a;
+  const share = better === "high" ? (win - lose) / lose : (lose - win) / lose;
+  return { app: APPS[first ? 0 : 1], percent: Math.round(share * 100) };
+}
+
+/* ---- head-to-head ledger ---- */
+const MEASURES = [
+  { name: "Peak throughput", short: "peak throughput", word: "higher", better: "high",
+    note: "Requests per second at each framework's best load level. Higher is better.",
+    value: a => Math.max(...CONNS.map(c => mean(a, c, "requests_per_second"))), show: v => num(v) + " req/s" },
+  { name: "Median latency", short: "median latency", word: "lower", better: "low",
+    note: `p50 at ${MID} connections. Lower is better.`,
+    value: a => mean(a, MID, "p50_us"), show: v => num(v) + " µs" },
+  { name: "Tail latency", short: "tail latency", word: "lower", better: "low",
+    note: `p99 at ${TOP} connections. Lower is better.`,
+    value: a => mean(a, TOP, "p99_us"), show: v => num(v) + " µs" },
+  { name: "CPU under load", short: "CPU under load", word: "less", better: "low",
+    note: `Processor time at ${TOP} connections, where 100% is one full core. Lower is better.`,
+    value: a => mean(a, TOP, "cpu_percent"), show: v => num(v) + "%" },
+  { name: "Idle memory", short: "idle memory", word: "less", better: "low",
+    note: "Resident memory after warm-up, before any load. Lower is better.",
+    value: a => mem[a].idle_rss_kb / 1024, show: v => num(v, 1) + " MB" },
+  { name: "Peak memory", short: "peak memory", word: "less", better: "low",
+    note: "Highest resident memory across the whole run. Lower is better.",
+    value: a => mem[a].peak_rss_kb / 1024, show: v => num(v, 1) + " MB" },
+  { name: "Binary size", short: "binary size", word: "smaller", better: "low",
+    note: "The compiled server on disk. Smaller is better.",
+    value: a => mem[a].binary_mb, show: v => num(v) + " MB" },
+];
+
+function renderLedger(id, measures) {
+  const wins = { go: [], rust: [] };
+  const ledger = document.getElementById(id);
+  for (const m of measures) {
+    const values = APPS.map(a => m.value(a.id));
+    const ahead = lead(values, m.better);
+    if (ahead) wins[ahead.app.id].push({ ...m, percent: ahead.percent });
+    const max = Math.max(...values);
+
+    const row = el("div", "row");
+    const what = el("div");
+    what.append(el("div", "row__name", m.name), el("div", "row__note", m.note));
+    const bars = el("div");
+    APPS.forEach((a, i) => {
+      const bar = el("div", "bar" + (ahead && ahead.app === a ? " bar--ahead" : ""));
+      const plot = el("div", "bar__plot");
+      const fill = el("span", "bar__fill" + (a.mod === "go" ? " bar__fill--go" : ""));
+      fill.style.setProperty("--f", (values[i] / max).toFixed(4));
+      plot.append(fill, el("span", "bar__val", m.show(values[i])));
+      bar.append(el("span", "bar__who", a.name), plot);
+      bars.append(bar);
     });
-    svg += `<text x="${gx}" y="${H - padB + 20}" text-anchor="middle">${cat}</text>`;
+    const verdict = el("div", "row__lead");
+    if (ahead) {
+      const who = el("span");
+      who.append(el("span", "key" + (ahead.app.mod === "go" ? " key--go" : "")), ahead.app.name);
+      who.firstChild.style.display = "inline-block";
+      verdict.append(who, el("span", "row__delta", `${ahead.percent}% ${m.word}`));
+    } else {
+      verdict.textContent = "Level";
+    }
+    row.append(what, bars, verdict);
+    ledger.append(row);
+  }
+  return wins;
+}
+const wins = renderLedger("ledger", MEASURES);
+
+/* ---- database API test: results of run_chirper.sh ---- */
+const CH = DATA.chirper || [];
+const chSummary = (app, profile) => CH.find(r => r.event === "summary" && r.app === app && r.profile === profile);
+const chWindows = (app, profile) => CH.filter(r => r.event === "window" && r.app === app && r.profile === profile);
+const chProcess = app => CH.find(r => r.event === "process" && r.app === app) || {};
+const SETUP = CH.find(r => r.event === "setup") || {};
+const cpuList = text => { const c = text.split(","); return (c.length > 1 ? "cores " : "core ") + list(c); };
+const hasChirper = APPS.every(a => chSummary(a.id, "ramp") && chSummary(a.id, "steady"));
+const CH_MEASURES = !hasChirper ? [] : [
+  { name: "Peak throughput", short: "peak throughput", word: "higher", better: "high",
+    note: "Most requests per second held for 10 seconds with every request served. Higher is better.",
+    value: a => chSummary(a, "ramp").peak_ok_rps, show: v => num(v) + " req/s" },
+  { name: "First missed request", short: "rate at the first missed request", word: "higher", better: "high",
+    note: "Request rate when a request first went unserved, before any recovery. Higher is better.",
+    value: a => (chWindows(a, "ramp").find(r => r.failed + r.dropped > 0) || { offered_rps: chSummary(a, "ramp").end_rps }).offered_rps,
+    show: v => num(v) + " req/s" },
+  { name: "CPU at 50 requests a second", short: "CPU at light load", word: "less", better: "low",
+    note: "Share of the one core used at a steady 50 requests per second. Lower is better.",
+    value: a => chSummary(a, "steady").cpu_percent, show: v => num(v, 1) + "%" },
+  { name: "Median latency", short: "median latency", word: "lower", better: "low",
+    note: "p50 at a steady 50 requests per second. Lower is better.",
+    value: a => chSummary(a, "steady").p50_ms, show: v => num(v, 2) + " ms" },
+  { name: "Tail latency", short: "tail latency", word: "lower", better: "low",
+    note: "p99 at a steady 50 requests per second. Lower is better.",
+    value: a => chSummary(a, "steady").p99_ms, show: v => num(v, 2) + " ms" },
+  { name: "Memory at 50 requests a second", short: "memory at light load", word: "less", better: "low",
+    note: "Resident memory during the steady run. Lower is better.",
+    value: a => chSummary(a, "steady").peak_rss_mb, show: v => num(v, 1) + " MB" },
+  { name: "Peak memory", short: "peak memory", word: "less", better: "low",
+    note: "Highest resident memory across both runs, overload included. Lower is better.",
+    value: a => chProcess(a).peak_rss_kb / 1024, show: v => num(v, 1) + " MB" },
+];
+const chWins = hasChirper ? renderLedger("chirperLedger", CH_MEASURES) : { go: [], rust: [] };
+document.getElementById("chirper").hidden = !hasChirper;
+
+/* ---- summary sentence, written from the results ---- */
+(function () {
+  const order = w => w.go.length >= w.rust.length ? APPS : [APPS[1], APPS[0]];
+  const cores = ENV.cores ? `all ${ENV.cores} cores` : "every core";
+  let text = "";
+  if (hasChirper) {
+    const peaks = APPS.map(a => chSummary(a.id, "ramp").peak_ok_rps);
+    const [top, other] = peaks[0] >= peaks[1] ? [0, 1] : [1, 0];
+    text += `On a database-backed API held to one CPU core, ${APPS[top].name} held up to ${num(peaks[top])} requests per second ` +
+      `with every request served, against ${num(peaks[other])} for ${APPS[other].name}. `;
+  }
+  const all = { go: [...chWins.go, ...wins.go], rust: [...chWins.rust, ...wins.rust] };
+  const [first, second] = order(all);
+  const total = MEASURES.length + CH_MEASURES.length;
+  text += hasChirper
+    ? `Across that test and a plain-text route on ${cores}, ${first.name} was ahead on ${all[first.id].length} of ${total} measures`
+    : `On a plain-text route across ${cores}, ${first.name} was ahead on ${all[first.id].length} of ${total} measures`;
+  const others = [...new Set(all[second.id].map(m => m.short))];
+  text += others.length ? `; ${second.name} was ahead on ${list(others)}.` : ".";
+  document.getElementById("lede").textContent = text;
+})();
+
+/* ---- facts strip and full spec list ---- */
+const totalRequests = runs.reduce((a, r) => a + r.requests, 0);
+const failed = runs.reduce((a, r) => a + r.errors + r.non2xx, 0);
+function fill(id, pairs) {
+  const dl = document.getElementById(id);
+  for (const [k, v] of pairs) {
+    if (!v) continue;
+    const item = el("div");
+    item.append(el("dt", "", k), el("dd", "", v));
+    dl.append(item);
+  }
+}
+const cpu = [ENV.cpu_model, ENV.cores && `${ENV.cores} virtual cores`].filter(Boolean).join(", ");
+fill("facts", [
+  ["Processor", cpu],
+  ["Memory", ENV.ram_gb && `${ENV.ram_gb} GB`],
+  ["Operating system", ENV.os],
+  ["Measured", [...new Set([ENV.measured, hasChirper && ENV.measured_chirper].filter(Boolean))].join(" and ") || DATA.generated],
+]);
+fill("specs", [
+  ["Host", DATA.host],
+  ["Machine", ENV.virtualization],
+  ["Processor", cpu],
+  ["Memory", ENV.ram_gb && `${ENV.ram_gb} GB RAM` + (ENV.swap_gb ? `, ${ENV.swap_gb} GB swap` : "")],
+  ["Operating system", ENV.os],
+  ["Kernel", ENV.kernel && `Linux ${ENV.kernel}, ${ENV.arch}`],
+  ["C library", ENV.libc],
+  ["Working directory", ENV.workdir && `${ENV.workdir}` + (ENV.workdir_fs ? ` on ${ENV.workdir_fs}, held in memory` : "")],
+  ["Network", "Loopback, 127.0.0.1:18000" + (ENV.tcp_congestion ? `, TCP ${ENV.tcp_congestion}` : "")],
+  ["Limits", ENV.open_files && `${num(ENV.open_files)} open files, listen backlog ${num(ENV.somaxconn)}`],
+  ["Laravel Go", ENV.laravel_go && `${ENV.laravel_go}, built with Go ${ENV.go_version}, cgo off`],
+  ["Laravel for Rust", ENV.laravel_rust && `${ENV.laravel_rust}, built with Rust ${ENV.rust_version} in release mode, axum ${ENV.axum}, tokio ${ENV.tokio}`],
+  ["Database", SETUP.mysql && `MySQL ${SETUP.mysql} in a container, data held in memory`],
+  ["Core layout, API test", SETUP.app_cpus && `Server on core ${SETUP.app_cpus}, MySQL on ${cpuList(SETUP.db_cpus)}, load generator on ${cpuList(SETUP.generator_cpus)}`],
+  ["Report built", DATA.generated],
+]);
+if (hasChirper) {
+  const minutes = s => s % 60 ? `${num(s)} seconds` : `${s / 60} minutes`;
+  const set = (id, text) => { if (text) document.getElementById(id).textContent = text; };
+  set("m-mysql", SETUP.mysql && `MySQL ${SETUP.mysql}`);
+  set("m-cores", SETUP.db_cpus && `MySQL has ${SETUP.db_cpus.split(",").length} other cores and the load generator ${SETUP.generator_cpus.split(",").length} more.`);
+  set("m-steady", SETUP.steady_seconds && minutes(SETUP.steady_seconds));
+  set("m-ramp", SETUP.ramp_seconds && minutes(SETUP.ramp_seconds));
+  set("m-end", SETUP.ramp_end_rps && num(SETUP.ramp_end_rps));
+} else {
+  document.getElementById("m-chirper").hidden = true;
+  document.getElementById("m-differs").hidden = true;
+}
+
+/* ---- charts ---- */
+const compact = v => v >= 10000 ? num(v / 1000, 1) + "k" : num(v);
+const PANELS = [
+  { size: "half", title: "Throughput", unit: "Requests per second, higher is better", key: "requests_per_second",
+    better: "high", word: "higher", cap: compact, full: v => num(v) + " req/s" },
+  { size: "half", title: "CPU", unit: "Percent of one core, lower is better", key: "cpu_percent",
+    better: "low", word: "lower", cap: v => num(v) + "%", full: v => loose(v) + "%" },
+  { size: "third", title: "Median latency, p50", unit: "Microseconds, lower is better", key: "p50_us",
+    better: "low", word: "lower", cap: v => num(v), full: v => loose(v) + " µs" },
+  { size: "third", title: "p90 latency", unit: "Microseconds, lower is better", key: "p90_us",
+    better: "low", word: "lower", cap: v => num(v), full: v => loose(v) + " µs" },
+  { size: "third", title: "p99 latency", unit: "Microseconds, lower is better", key: "p99_us",
+    better: "low", word: "lower", cap: v => num(v), full: v => loose(v) + " µs" },
+];
+
+function niceStep(raw) {
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / pow;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pow;
+}
+
+const tip = document.getElementById("tip");
+function showTip(panel, c, values, x, y, title) {
+  tip.replaceChildren(el("div", "tip__title", title || `${c} connections`));
+  APPS.forEach((a, i) => {
+    const row = el("div", "tip__row");
+    row.append(el("span", "tip__key" + (a.mod === "go" ? " tip__key--go" : "")),
+      el("span", "tip__val", panel.full(values[i])), el("span", "tip__name", a.name));
+    tip.append(row);
   });
-  svg += "</svg>";
-  document.getElementById(elId).innerHTML = svg;
+  tip.hidden = false;
+  const box = tip.getBoundingClientRect();
+  const left = Math.min(Math.max(8, x + 14), innerWidth - box.width - 8);
+  const top = y - box.height - 12 < 8 ? y + 16 : y - box.height - 12;
+  tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+}
+function hideTip() {
+  tip.hidden = true;
+  document.querySelectorAll(".plot .cross").forEach(c => { c.setAttribute("hidden", ""); });
+  document.querySelectorAll(".group.is-active").forEach(g => g.classList.remove("is-active"));
 }
 
-/* ---- verdict cards ---- */
-function verdictCards() {
-  const el = document.getElementById("verdicts");
-  const peakGo = Math.max(...SCEN.map(s => agg(GO, s, "requests_per_second")));
-  const peakRust = Math.max(...SCEN.map(s => agg(RUST, s, "requests_per_second")));
-  const p50Go = agg(GO, "medium", "p50_us"), p50Rust = agg(RUST, "medium", "p50_us");
-  const p99Go = Math.max(...SCEN.map(s => agg(GO, s, "p99_us")));
-  const p99Rust = Math.max(...SCEN.map(s => agg(RUST, s, "p99_us")));
-  const memGo = memRows.find(r => r.app === GO), memRust = memRows.find(r => r.app === RUST);
-  const totalGo = scenRows.filter(r => r.app === GO).reduce((a, r) => a + r.requests, 0);
-  const totalRust = scenRows.filter(r => r.app === RUST).reduce((a, r) => a + r.requests, 0);
-  const goWins = peakGo > peakRust;
-  const cards = [
-    { k: "Peak throughput", v: `${fmt(peakGo / 1000, 1)}k req/s`, cls: goWins ? "win-go" : "win-rust",
-      d: `Laravel Go ${fmt(peakGo / 1000, 1)}k vs Laravel for Rust ${fmt(peakRust / 1000, 1)}k — ${(100 * peakGo / peakRust).toFixed(0)}%` },
-    { k: "Median latency @ 50 conns", v: `${fmt(p50Go)} µs`, cls: p50Go < p50Rust ? "win-go" : "win-rust",
-      d: `Go ${fmt(p50Go)} µs vs Rust ${fmt(p50Rust)} µs` },
-    { k: "Worst p99", v: `${fmt(Math.min(p99Go, p99Rust))} µs`, cls: p99Rust < p99Go ? "win-rust" : "win-go",
-      d: `Rust ${fmt(p99Rust)} µs vs Go ${fmt(p99Go)} µs under tail load` },
-    { k: "Idle memory", v: `${(memGo.idle_rss_kb / 1024).toFixed(1)} MB`, cls: "win-go",
-      d: `Go ${(memGo.idle_rss_kb / 1024).toFixed(1)} MB vs Rust ${(memRust.idle_rss_kb / 1024).toFixed(1)} MB idle · ${(memGo.peak_rss_kb / 1024).toFixed(1)} vs ${(memRust.peak_rss_kb / 1024).toFixed(1)} MB peak` },
-    { k: "Total requests served", v: `${fmt((totalGo + totalRust) / 1e6, 1)}M`, cls: "",
-      d: `Go ${fmt(totalGo / 1e6, 2)}M · Rust ${fmt(totalRust / 1e6, 2)}M — 0 errors, 0 non-2xx, both frameworks` },
+function draw(host, panel) {
+  const W = Math.max(220, Math.floor(host.clientWidth)), H = 236;
+  const L = 44, R = 4, T = 22, B = 46;
+  const iw = W - L - R, ih = H - T - B, base = T + ih;
+  const series = APPS.map(a => CONNS.map(c => mean(a.id, c, panel.key)));
+  const maxV = Math.max(...series.flat());
+  const step = niceStep((maxV * 1.08) / 4);
+  const top = Math.ceil((maxV * 1.08) / step) * step;
+  const y = v => base - (v / top) * ih;
+  const tick = v => v > 0 && top >= 10000 ? num(v / 1000) + "k" : num(v);
+
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "group",
+    "aria-label": `${panel.title}. ${panel.unit}.` });
+  for (let v = 0; v <= top + step / 2; v += step) {
+    root.append(svg("line", { class: v === 0 ? "base" : "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+    root.append(svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, tick(v)));
+  }
+
+  const group = iw / CONNS.length;
+  const bw = Math.max(10, Math.min(22, group * 0.16)), gap = 2, r = 2;
+  const labels = group >= 84;
+  CONNS.forEach((c, ci) => {
+    const cx = L + group * ci + group / 2;
+    const values = series.map(s => s[ci]);
+    const g = svg("g", { class: "group", tabindex: 0, role: "img",
+      "aria-label": `${c} connections: ` + APPS.map((a, i) => `${a.name} ${panel.full(values[i])}`).join(", ") });
+    g.append(svg("rect", { class: "hit", x: cx - group / 2 + 2, y: T - 14, width: group - 4, height: ih + 14 }));
+    APPS.forEach((a, i) => {
+      const x = i === 0 ? cx - gap / 2 - bw : cx + gap / 2;
+      const yt = Math.min(y(values[i]), base - 1);
+      const rr = Math.min(r, base - yt);
+      g.append(svg("path", { class: "mark" + (a.mod === "go" ? " mark--go" : ""),
+        d: `M${x},${base}V${yt + rr}Q${x},${yt} ${x + rr},${yt}H${x + bw - rr}Q${x + bw},${yt} ${x + bw},${yt + rr}V${base}Z` }));
+      if (labels) {
+        g.append(svg("text", { class: "cap", x: i === 0 ? cx - 4 : cx + 4, y: yt - 6,
+          "text-anchor": i === 0 ? "end" : "start", "pointer-events": "none" }, panel.cap(values[i])));
+      }
+    });
+    g.addEventListener("pointermove", e => { g.classList.add("is-active"); showTip(panel, c, values, e.clientX, e.clientY); });
+    g.addEventListener("pointerleave", hideTip);
+    g.addEventListener("focus", () => {
+      const box = g.getBoundingClientRect();
+      showTip(panel, c, values, box.left + box.width / 2, box.top + 24);
+    });
+    g.addEventListener("blur", hideTip);
+    root.append(g);
+    root.append(svg("text", { x: cx, y: base + 18, "text-anchor": "middle" }, c));
+  });
+  root.append(svg("text", { x: L + iw / 2, y: H - 6, "text-anchor": "middle" }, "Open connections"));
+  host.replaceChildren(root);
+}
+
+/* One sentence per chart saying who is ahead at which load level. */
+function finding(panel) {
+  const by = { go: [], rust: [] };
+  for (const c of CONNS) {
+    const ahead = lead(APPS.map(a => mean(a.id, c, panel.key)), panel.better);
+    if (ahead) by[ahead.app.id].push(c);
+  }
+  const parts = APPS.filter(a => by[a.id].length).map(a => `${a.name} ${panel.word} at ${list(by[a.id])}`);
+  return parts.length ? parts.join("; ") + " connections." : "";
+}
+
+const panelsEl = document.getElementById("panels");
+const plots = [];
+for (const panel of PANELS) {
+  const fig = el("figure", `panel panel--${panel.size}`);
+  const cap = el("figcaption");
+  cap.append(el("h3", "", panel.title), el("p", "panel__unit", panel.unit));
+  const host = el("div", "plot");
+  fig.append(cap, host, el("p", "panel__finding", finding(panel)));
+  panelsEl.append(fig);
+  plots.push([host, panel]);
+}
+let frame = 0;
+const redraw = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => plots.forEach(([h, p, f]) => (f || draw)(h, p))); };
+if ("ResizeObserver" in window) new ResizeObserver(redraw).observe(document.querySelector(".report"));
+else addEventListener("resize", redraw);
+redraw();
+addEventListener("scroll", hideTip, { passive: true });
+
+const rounds = Math.max(...runs.map(r => r.round));
+document.getElementById("loadNote").textContent =
+  `Every chart uses the same ${CONNS.length} load levels: ${list(CONNS.map(String))} open connections. ` +
+  `Bars show the mean of ${rounds} rounds. Each chart has its own vertical scale.`;
+
+/* ---- database API test: line charts across the ramp ---- */
+function drawLines(host, panel) {
+  const W = Math.max(240, Math.floor(host.clientWidth)), H = 236;
+  const L = 48, R = 14, T = 22, B = 46;
+  const iw = W - L - R, ih = H - T - B, base = T + ih;
+  const series = APPS.map(a => panel.rows[a.id]);
+  const count = Math.min(...series.map(rows => rows.length));
+  const xMax = panel.xMax;
+  const maxV = Math.max(...series.flat().map(r => r[panel.key]));
+  const step = panel.top ? panel.top / 4 : niceStep((maxV * 1.08) / 4);
+  const top = panel.top || Math.ceil((maxV * 1.08) / step) * step;
+  const x = v => L + (v / xMax) * iw;
+  const y = v => base - (Math.min(v, top) / top) * ih;
+  const decimals = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  const tick = v => v > 0 && top >= 10000 ? num(v / 1000) + "k" : num(v, v === 0 ? 0 : decimals);
+
+  const root = svg("svg", { class: "lines", viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: "img",
+    "aria-label": `${panel.title}. ${panel.unit}. ${panel.finding} Use the arrow keys to read values.` });
+  for (let v = 0; v <= top + step / 2; v += step) {
+    root.append(svg("line", { class: v === 0 ? "base" : "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+    root.append(svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, tick(v)));
+  }
+  const xStep = niceStep(xMax / (iw < 300 ? 3 : 5));
+  for (let v = 0; v <= xMax + xStep / 2; v += xStep) {
+    root.append(svg("text", { x: x(v), y: base + 18, "text-anchor": "middle" }, v >= 10000 || (v > 0 && xMax >= 10000) ? num(v / 1000) + "k" : num(v)));
+  }
+  root.append(svg("text", { x: L + iw / 2, y: H - 6, "text-anchor": "middle" }, "Requests per second offered"));
+  if (panel.reference) {
+    const end = Math.min(xMax, top);
+    root.append(svg("line", { class: "ref", x1: x(0), y1: y(0), x2: x(end), y2: y(end) }));
+  }
+  const cross = svg("line", { class: "cross", y1: T - 6, y2: base, hidden: "" });
+  root.append(cross);
+  APPS.forEach((a, i) => {
+    const d = series[i].map((r, n) => `${n ? "L" : "M"}${x(r.offered_rps).toFixed(1)},${y(r[panel.key]).toFixed(1)}`).join("");
+    root.append(svg("path", { class: "line" + (a.mod === "go" ? " line--go" : ""), d }));
+  });
+  if (panel.peaks) {
+    APPS.forEach((a, i) => {
+      const at = series[i].find(r => r.t === panel.peaks[a.id].peak_at);
+      if (!at) return;
+      const px = x(at.offered_rps), py = y(at[panel.key]);
+      root.append(svg("circle", { class: "dot" + (a.mod === "go" ? " dot--go" : ""), cx: px, cy: py, r: 5 }));
+      root.append(svg("text", { class: "cap", x: px - 9, y: py - 7, "text-anchor": "end" }, num(at[panel.key])));
+    });
+  }
+
+  let index = -1;
+  const show = (n, clientY) => {
+    index = Math.max(0, Math.min(count - 1, n));
+    const offered = series[0][index].offered_rps;
+    cross.setAttribute("x1", x(offered));
+    cross.setAttribute("x2", x(offered));
+    cross.removeAttribute("hidden");
+    const box = root.getBoundingClientRect();
+    showTip(panel, 0, series.map(rows => rows[index][panel.key]), box.left + (x(offered) / W) * box.width,
+      clientY == null ? box.top + 40 : clientY, `${num(offered)} requests/s offered`);
+  };
+  const nearest = clientX => {
+    const box = root.getBoundingClientRect();
+    const offered = ((clientX - box.left) / box.width * W - L) / iw * xMax;
+    let bestIndex = 0;
+    for (let n = 1; n < count; n++) {
+      if (Math.abs(series[0][n].offered_rps - offered) < Math.abs(series[0][bestIndex].offered_rps - offered)) bestIndex = n;
+    }
+    return bestIndex;
+  };
+  root.addEventListener("pointermove", e => show(nearest(e.clientX), e.clientY));
+  root.addEventListener("pointerleave", hideTip);
+  root.addEventListener("blur", hideTip);
+  root.addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    show(index < 0 ? 0 : index + (e.key === "ArrowRight" ? 1 : -1));
+  });
+  host.replaceChildren(root);
+}
+
+if (hasChirper) {
+  const rows = Object.fromEntries(APPS.map(a => [a.id, chWindows(a.id, "ramp")]));
+  const peaks = Object.fromEntries(APPS.map(a => [a.id, chSummary(a.id, "ramp")]));
+  const xMax = peaks.go.end_rps;
+  const at = (app, offered) => rows[app].reduce((best, r) =>
+    Math.abs(r.offered_rps - offered) < Math.abs(best.offered_rps - offered) ? r : best);
+  const mark = Math.min(2000, xMax / 2);
+  const knee = app => {
+    const bad = rows[app].findIndex(r => r.p50_ms > 10 || r.failed + r.dropped > 0);
+    return bad < 0 ? null : rows[app][Math.max(0, bad - 1)];
+  };
+  const RAMP = [
+    { title: "Requests served", unit: "Successful requests per second, higher is better. On the thin diagonal, every request offered is served.", key: "ok_rps",
+      reference: true, peaks, full: v => num(v) + " req/s",
+      finding: APPS.map(a => `${a.name} served every request up to ${num(peaks[a.id].peak_ok_rps)} per second, ` +
+        `using ${num(peaks[a.id].peak_cpu_percent)}% of its core at that point`).join("; ") + ". " +
+        "Each stalled briefly at a lower rate first and recovered: " +
+        APPS.map(a => `${a.name} at ${num(CH_MEASURES[1].value(a.id))}`).join(" and ") + "." },
+    { title: "CPU", unit: "Percent of the one core, lower is better", key: "cpu_percent", top: 100, full: v => loose(v) + "%",
+      finding: `At ${num(mark)} requests per second, ` +
+        APPS.map(a => `${a.name} used ${num(at(a.id, mark).cpu_percent)}%`).join(" and ") + " of its core." },
+    { title: "Median latency", unit: "Milliseconds for successful requests, lower is better", key: "p50_ms",
+      full: v => loose(v, 2) + " ms",
+      finding: APPS.map(a => { const k = knee(a.id); return k
+        ? `${a.name} kept its median under 10 ms, with every request served, up to about ${num(Math.round(k.offered_rps / 50) * 50)} requests per second`
+        : `${a.name} kept its median under 10 ms, with every request served, for the whole ramp`; }).join("; ") + "." },
   ];
-  el.innerHTML = cards.map(c =>
-    `<div class="card"><div class="k">${c.k}</div><div class="v ${c.cls}">${c.v}</div><div class="d">${c.d}</div></div>`).join("");
+  const rampEl = document.getElementById("rampPanels");
+  for (const panel of RAMP) {
+    Object.assign(panel, { rows, xMax });
+    const fig = el("figure", "panel panel--third");
+    const cap = el("figcaption");
+    cap.append(el("h3", "", panel.title), el("p", "panel__unit", panel.unit));
+    const host = el("div", "plot");
+    fig.append(cap, host, el("p", "panel__finding", panel.finding));
+    rampEl.append(fig);
+    plots.push([host, panel, drawLines]);
+  }
+  redraw();
+
+  // Table view of the ramp: one row per minute.
+  const median = xs => { const o = [...xs].sort((a, b) => a - b); return o[Math.floor((o.length - 1) / 2)]; };
+  const body = document.querySelector("#minutes tbody");
+  for (let m = 0; m * 6 < rows.go.length; m++) {
+    const slice = app => rows[app].slice(m * 6, m * 6 + 6);
+    const avg = (xs, key) => xs.reduce((a, r) => a + r[key], 0) / xs.length;
+    const tr = el("tr");
+    tr.append(el("td", "", num(avg(slice("go"), "offered_rps"))));
+    for (const a of APPS) {
+      const part = slice(a.id);
+      if (!part.length) continue;
+      [num(avg(part, "ok_rps")), num(part.reduce((n, r) => n + r.failed + r.dropped, 0)),
+        num(avg(part, "cpu_percent")) + "%", loose(median(part.map(r => r.p50_ms)), 2)].forEach(v => tr.append(el("td", "", v)));
+    }
+    body.append(tr);
+  }
 }
 
-/* ---- render everything ---- */
-document.getElementById("hostbadge").textContent = `Host · ${DATA.host}`;
-document.getElementById("generatedbadge").textContent = `Generated ${DATA.generated}`;
-const e = DATA.env;
-document.getElementById("sub").textContent =
-  `Microbenchmark of the two Laravel frameworks — Go vs Rust — run on ${DATA.host}` +
-  (e.os ? ` (${e.os}, ${e.arch})` : "") + ` · generated ${DATA.generated}`;
-document.getElementById("env").innerHTML = [
-  ["Host", DATA.host], ["OS", e.os || "—"], ["Kernel", e.kernel || "—"],
-  ["CPU cores", e.cores || "—"], ["RAM", e.ram_gb ? e.ram_gb + " GB" : "—"],
-  ["Apps", "hello world, port 18000"],
-].map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
-
-verdictCards();
-
-const kfmt = n => n >= 1000 ? fmt(n / 1000, 1) + "k" : fmt(n);
-barChart("chartRps", SCEN.map(s => `${s} · ${CONC[s]} conns`), [
-  { name: "Laravel Go", color: "--go", values: SCEN.map(s => agg(GO, s, "requests_per_second")) },
-  { name: "Laravel for Rust", color: "--rust", values: SCEN.map(s => agg(RUST, s, "requests_per_second")) },
-], { unit: " req/s", fmtShort: kfmt });
-
-["p50_us", "p99_us"].forEach((key, i) => {
-  barChart(i === 0 ? "chartP50" : "chartP99", SCEN.map(s => `${s} · ${CONC[s]} conns`), [
-    { name: "Laravel Go", color: "--go", values: SCEN.map(s => agg(GO, s, key)) },
-    { name: "Laravel for Rust", color: "--rust", values: SCEN.map(s => agg(RUST, s, key)) },
-  ], { unit: " µs (" + key.slice(1) + ")" });
+/* ---- run table ---- */
+document.getElementById("runsNote").textContent =
+  `${runs.length} runs and ${num(totalRequests / 1e6, 1)} million requests in total, ` +
+  (failed === 0 ? "with no connection errors and no responses outside the 2xx range."
+                : `with ${num(failed)} failed requests.`);
+const tbody = document.querySelector("#runs tbody");
+const ordered = [...runs].sort((a, b) =>
+  APPS.findIndex(x => x.id === a.app) - APPS.findIndex(x => x.id === b.app) ||
+  a.concurrency - b.concurrency || a.round - b.round);
+ordered.forEach((r, i) => {
+  const app = APPS.find(a => a.id === r.app);
+  const tr = el("tr", ordered[i + 1] && ordered[i + 1].app !== r.app ? "split" : "");
+  const name = el("td");
+  name.append(el("span", "key" + (app.mod === "go" ? " key--go" : "")), app.name);
+  tr.append(name);
+  [r.concurrency, r.round, num(r.wall_seconds), num(r.requests), num(r.requests_per_second),
+    num(r.avg_us, 1), num(r.p50_us), num(r.p90_us), num(r.p99_us), num(r.max_us),
+    num(r.cpu_percent, 1) + "%", num(r.errors + r.non2xx)].forEach(v => tr.append(el("td", "", v)));
+  tbody.append(tr);
 });
 
-barChart("chartMem", ["Idle RSS", "Peak RSS", "Binary size"], [
-  { name: "Laravel Go", color: "--go", values: ["idle_rss_kb", "peak_rss_kb", "binary_mb"].map(k => {
-      const r = memRows.find(m => m.app === GO);
-      return k === "binary_mb" ? r[k] : r[k] / 1024; }) },
-  { name: "Laravel for Rust", color: "--rust", values: ["idle_rss_kb", "peak_rss_kb", "binary_mb"].map(k => {
-      const r = memRows.find(m => m.app === RUST);
-      return k === "binary_mb" ? r[k] : r[k] / 1024; }) },
-], { unit: " MB", fmt: n => fmt(n, 1) });
-
-barChart("chartCpu", SCEN.map(s => `${s} · ${CONC[s]} conns`), [
-  { name: "Laravel Go", color: "--go", values: SCEN.map(s => agg(GO, s, "cpu_percent")) },
-  { name: "Laravel for Rust", color: "--rust", values: SCEN.map(s => agg(RUST, s, "cpu_percent")) },
-], { unit: " %", fmt: n => fmt(n, 0) });
-
-const tbody = document.querySelector("#detail tbody");
-const order = { go: 0, rust: 1 };
-tbody.innerHTML = [...scenRows].sort((a, b) =>
-    (order[a.app] - order[b.app]) || (SCEN.indexOf(a.scenario) - SCEN.indexOf(b.scenario)) || (a.round - b.round)
-  ).map(r => `<tr><td>${NAMES[r.app]}</td><td>${r.scenario}</td><td>${r.round}</td><td>${r.concurrency}</td>
-  <td>${fmt(r.requests)}</td><td>${fmt(r.requests_per_second)}</td><td>${fmt(r.avg_us, 1)}</td>
-  <td>${fmt(r.p50_us)}</td><td>${fmt(r.p90_us)}</td><td>${fmt(r.p99_us)}</td>
-  <td>${fmt(r.cpu_percent, 1)}</td><td>${r.errors} / ${r.non2xx}</td></tr>`).join("");
-
-document.getElementById("foot").textContent =
-  `laravel-go benchmark harness · loadgen + run_remote.sh · results.ndjson embedded · ${DATA.rows.length} records`;
-
-const root = document.documentElement;
-const saved = localStorage.getItem("theme");
-if (saved) root.dataset.theme = saved;
-document.getElementById("themeBtn").onclick = () => {
-  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
-  localStorage.setItem("theme", root.dataset.theme);
-};
+/* ---- theme toggle, same storage key and behavior as the documentation site ---- */
+(function () {
+  const KEY = "vitepress-theme-appearance";
+  const root = document.documentElement;
+  const btn = document.getElementById("themeBtn");
+  const prefersDark = matchMedia("(prefers-color-scheme: dark)");
+  const stored = () => {
+    try { const v = localStorage.getItem(KEY); return v === "dark" || v === "light" ? v : "auto"; }
+    catch (e) { return "auto"; }
+  };
+  function sync() {
+    const mode = stored();
+    const dark = mode === "dark" || (mode === "auto" && prefersDark.matches);
+    root.classList.toggle("dark", dark);
+    btn.querySelectorAll("svg").forEach(icon => { icon.hidden = icon.dataset.mode !== mode; });
+    const label = `Switch to ${dark ? "light" : "dark"} mode`;
+    btn.title = label;
+    document.getElementById("themeLabel").textContent = label;
+  }
+  btn.addEventListener("click", () => {
+    const next = !root.classList.contains("dark");
+    try { localStorage.setItem(KEY, next === prefersDark.matches ? "auto" : next ? "dark" : "light"); } catch (e) {}
+    sync();
+  });
+  prefersDark.addEventListener("change", sync);
+  sync();
+})();
 </script>
 </body>
 </html>

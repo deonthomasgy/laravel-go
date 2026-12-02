@@ -1,0 +1,10 @@
+[package]
+name = "chirper-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+laravel-rust = { path = "/home/thomas/GODEV/laravel-rust-framework", features = ["database-mysql"] }
+
+[profile.release]
+debug = false

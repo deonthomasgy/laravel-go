@@ -6,6 +6,7 @@
 # Benchmark build artifacts and screenshots
 /benchmark/out/
 /benchmark/rustapp/target/
+/benchmark/chirper/rustapp/target/
 /benchmark/*.png
 
 # Documentation site
