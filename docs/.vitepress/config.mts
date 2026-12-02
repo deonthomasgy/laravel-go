@@ -1,4 +1,40 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type MarkdownRenderer } from 'vitepress'
+
+const namedAnchor = /^<a name="([^"]+)"><\/a>$/
+
+// The documentation follows the Laravel docs source conventions: every heading
+// is preceded by `<a name="..."></a>`, and each page may open with a status
+// note above the title. Reshape both so the rendered page reads title first
+// and headings carry the documented anchor as their own id.
+function laravelDocsMarkdown(md: MarkdownRenderer) {
+  md.core.ruler.before('anchor', 'laravel_docs', (state) => {
+    const tokens = state.tokens
+
+    for (let i = 0; i + 3 < tokens.length; i++) {
+      if (tokens[i].type !== 'paragraph_open' || tokens[i + 1].type !== 'inline') continue
+      const match = namedAnchor.exec(tokens[i + 1].content.trim())
+      if (!match || tokens[i + 3].type !== 'heading_open') continue
+      tokens[i + 3].attrSet('id', match[1])
+      tokens.splice(i, 3)
+      i--
+    }
+
+    if (tokens[0]?.type !== 'blockquote_open') return
+    const noteEnd = tokens.findIndex((token) => token.type === 'blockquote_close' && token.level === 0)
+    const title = tokens[noteEnd + 1]
+    if (noteEnd < 0 || title?.type !== 'heading_open' || title.tag !== 'h1') return
+
+    let insertAt = noteEnd + 4
+    if (tokens[insertAt]?.type === 'bullet_list_open') {
+      insertAt = tokens.findIndex(
+        (token, index) => index > insertAt && token.type === 'bullet_list_close' && token.level === 0,
+      ) + 1
+    }
+    tokens[0].attrJoin('class', 'docs-status')
+    const note = tokens.splice(0, noteEnd + 1)
+    tokens.splice(insertAt - note.length, 0, ...note)
+  })
+}
 
 export default defineConfig({
   title: 'Laravel Go',
@@ -7,6 +43,13 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
   ignoreDeadLinks: false,
+
+  markdown: {
+    theme: { light: 'min-light', dark: 'material-theme-palenight' },
+    lineNumbers: true,
+    headers: { level: [2, 3] },
+    config: laravelDocsMarkdown,
+  },
 
   themeConfig: {
     logo: '/logo.svg',
@@ -160,6 +203,8 @@ export default defineConfig({
         ],
       },
     ],
+
+    search: { provider: 'local' },
 
     socialLinks: [
       { icon: 'github', link: 'https://github.com/deonthomasgy/laravel-go' },
