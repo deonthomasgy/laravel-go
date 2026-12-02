@@ -19,28 +19,35 @@ npm run docs:dev
 
 The documentation covers every topic in the Laravel reference navigation. Subsystems that are not implemented yet are clearly marked as planned. Source documentation is in [`docs`](docs/README.md).
 
-### Reference examples
+### Go example catalog
 
-Every copied reference example is tracked in [`docs/examples.manifest.json`](docs/examples.manifest.json). The manifest records the source page, example index, kind, language, size, and checksum for all fenced and inline examples. Rebuild and apply the manifest with:
+Every documentation page is backed by the upstream Laravel Rust reference. The source examples are tracked in [`docs/examples.manifest.json`](docs/examples.manifest.json), while their Go translations are stored in [`docs/examples.go.json`](docs/examples.go.json). The catalog records the source and target language, source and target checksums, code, and translated inline expressions for every example.
+
+Regenerate the source manifest after updating the upstream reference:
 
 ```bash
 python3 scripts/build-example-manifest.py
-python3 scripts/sync-reference-examples.py
 ```
 
-Verify that the checked-in documentation still matches the manifest without changing files:
+Rebuild the Go catalog with the configured Pi model (this step requires the model to be available):
 
 ```bash
-python3 scripts/sync-reference-examples.py --check
+python3 scripts/build-go-example-catalog.py
 ```
 
-Run the independent second-pass verification against both the upstream source and the generated documentation:
+Apply the catalog to every documentation page:
 
 ```bash
-python3 scripts/verify-reference-examples.py
+python3 scripts/sync-go-examples.py
 ```
 
-Fenced code examples are copied byte-for-byte from the upstream Laravel reference documentation. Inline examples are also preserved verbatim, except for the HTML entities needed to prevent VitePress from interpreting template braces as Vue expressions. Only surrounding prose is adapted for Laravel Go.
+Verify that all 67 pages match the catalog without changing files:
+
+```bash
+python3 scripts/sync-go-examples.py --check
+```
+
+The same check is available through `make docs-examples-check`. It verifies the source and target checksums, confirms that every Rust block and inline expression has a Go translation, parses every translated Go example with Go's parser, and ensures each documentation page matches the generated output.
 
 ## Requirements
 

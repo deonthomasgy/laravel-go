@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Templates
 
@@ -39,10 +39,10 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel's [views](views.md) use [Jinja](https://jinja.palletsprojects.com) template syntax, rendered by [MiniJinja](https://docs.rs/minijinja). Templates give you expressions, conditionals, loops, reusable layouts, filters, and macro components so your HTML stays clean and expressive.
+Laravel's [views](views.md) use [Jinja](https://jinja.palletsprojects.com) template syntax, rendered by [Go template engine](https://pkg.go.dev/text/template). Templates give you expressions, conditionals, loops, reusable layouts, filters, and macro components so your HTML stays clean and expressive.
 
 > [!NOTE]
-> To learn where view files live and how handlers pass data to them, check out the [views guide](views.md). For the full template language reference, check out [MiniJinja's syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html).
+> To learn where view files live and how handlers pass data to them, check out the [views guide](views.md). For the full template language reference, check out [Go template engine's syntax documentation](https://pkg.go.dev/text/template/latest/minijinja/syntax/index.html).
 
 <a name="displaying-data"></a>
 ## Displaying data
@@ -64,7 +64,7 @@ Every view also has access to `app_name` and `app_url`, populated from `APP_NAME
 <a name="escaping"></a>
 ### Escaping
 
-Every value output with `&#123;&#123; ... &#125;&#125;` is HTML-escaped automatically, so user input containing `<script>` tags renders as plain text rather than executing. `None` outputs nothing, and booleans output as `true` or `false` (for example, `aria-expanded="&#123;&#123; open &#125;&#125;"`).
+Every value output with `&#123;&#123; ... &#125;&#125;` is HTML-escaped automatically, so user input containing `<script>` tags renders as plain text rather than executing. `nil` outputs nothing, and booleans output as `true` or `false` (for example, `aria-expanded="&#123;&#123; open &#125;&#125;"`).
 
 To output trusted HTML without escaping it, apply the `safe` filter:
 
@@ -73,7 +73,7 @@ To output trusted HTML without escaping it, apply the `safe` filter:
 ```
 
 > [!WARNING]
-> Only use `safe` on HTML you trust, since unescaped user input can inject scripts into your page. When your handler builds trusted HTML, prefer passing it with [`with_html`](views.md#passing-markup).
+> Only use `safe` on HTML you trust, since unescaped user input can inject scripts into your page. When your handler builds trusted HTML, prefer passing it with [`WithHTML`](views.md#passing-markup).
 
 Lists and maps output in a debug representation such as `["a", "b"]`. To format a list as readable text, join it with the `join` filter: `&#123;&#123; tags|join(", ") &#125;&#125;`.
 
@@ -90,7 +90,7 @@ Referencing or looping over a variable that wasn't passed to the view fails with
 {% endif %}
 ```
 
-Because `is defined` treats `None` as defined, write `{% if user is defined and user is not none %}` when a value might be either missing or `None`. A plain `{% if user %}` works too, though it also evaluates to `false` for empty strings, zero, and empty lists.
+Because `is defined` treats `nil` as defined, write `{% if user is defined and user is not none %}` when a value might be either missing or `nil`. A plain `{% if user %}` works too, though it also evaluates to `false` for empty strings, zero, and empty lists.
 
 To provide a fallback value for a missing variable, use the `default` filter:
 
@@ -117,7 +117,7 @@ Sometimes client-side JavaScript needs data from your handler, such as data poin
 <a name="raw-blocks"></a>
 ### Raw blocks
 
-Some frontend libraries also use `&#123;&#123; ... &#125;&#125;` syntax. To prevent MiniJinja from parsing that markup, wrap it in a `raw` block so it is output untouched:
+Some frontend libraries also use `&#123;&#123; ... &#125;&#125;` syntax. To prevent Go template engine from parsing that markup, wrap it in a `raw` block so it is output untouched:
 
 ```html
 {% raw %}
@@ -205,12 +205,12 @@ To test a value in a condition, such as checking whether a number is odd, write 
 {% if name is not none %} ... {% endif %}
 ```
 
-Check out [MiniJinja's test reference](https://docs.rs/minijinja/latest/minijinja/tests/index.html) for the full list. These are the most common tests:
+Check out [Go template engine's test reference](https://pkg.go.dev/text/template/latest/minijinja/tests/index.html) for the full list. These are the most common tests:
 
 | Test | Passes when the value |
 | --- | --- |
 | `defined`, `undefined` | Was or wasn't passed to the view. |
-| `none` | Is `None`. |
+| `none` | Is `nil`. |
 | `true`, `false`, `boolean` | Is `true`, `false`, or either boolean. |
 | `odd`, `even`, `divisibleby(n)` | Is odd, even, or a multiple of `n`. |
 | `number`, `integer`, `float`, `string` | Has that type. |
@@ -454,7 +454,7 @@ Calling `merge` sets default attributes for the component: `class` and `style` v
 </button>
 ```
 
-`attributes` escapes strings and numbers automatically. Boolean `true` renders a bare attribute such as `disabled`, while `false`, `none`, or missing values omit the attribute. `class` accepts lists and conditional maps such as `["btn", {"active": is_active}]`.
+`attributes` escapes strings and numbers automatically. Boolean `true` renders a bare attribute such as `disabled`, while `false`, `none`, or missing values omit the attribute. `class` accepts lists and conditional maps such as `[]any{"btn", map[string]bool{"active": isActive&#125;&#125;`.
 
 For default attributes whose names aren't valid identifiers (such as `aria-label`), pass a map as the first argument to `merge`: `.merge({"aria-label": label}, class="icon")`. Attributes also provide these methods:
 
@@ -490,35 +490,41 @@ The `vite` function renders script and stylesheet tags for your [Vite](https://v
 </head>
 ```
 
-Every entry point must be listed in `input` inside `vite.config.ts`. New applications list `resources/js/app.tsx` (which imports `resources/css/app.css` for Inertia pages), so add `resources/css/app.css` to `input` if you load it directly in a server-rendered layout. For React entry points, include `&#123;&#123; vite_react_refresh() &#125;&#125;` before `&#123;&#123; vite(...) &#125;&#125;`.
+Every entry point must be listed in `input` inside `vite.config.ts`. New applications list `resources/js/app.tsx` (which imports `resources/css/app.css` for Inertia pages), so add `resources/css/app.css` to `input` if you load it directly in a server-rendered layout. For React entry points, include `&#123;&#123; ViteReactRefresh() &#125;&#125;` before `&#123;&#123; vite(...) &#125;&#125;`.
 
 While Vite's dev server is running in debug mode, the browser also reloads automatically when your Go application restarts with new code.
 
 <a name="content-security-policy-nonces"></a>
 #### Content Security Policy nonces
 
-A strict `Content-Security-Policy` header blocks inline scripts and external scripts that do not carry a per-request nonce. To generate a nonce for each request, write a [middleware](middleware.md) that creates a random token, registers it with `view::use_csp_nonce`, and allows the same nonce in the response's `Content-Security-Policy` header:
+A strict `Content-Security-Policy` header blocks inline scripts and external scripts that do not carry a per-request nonce. To generate a nonce for each request, write a [middleware](middleware.md) that creates a random token, registers it with `view.UseCSPNonce`, and allows the same nonce in the response's `Content-Security-Policy` header:
 
-```rust
-use laravel::http::{Next, Request, Response, middleware};
-use laravel::view;
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/routing"
+	"github.com/deonthomasgy/laravel-go/framework/support/str"
+	"github.com/deonthomasgy/laravel-go/framework/view"
+)
 
-#[middleware]
-pub async fn csp_headers(request: Request, next: Next) -> Response {
-    let nonce = laravel::str::random(32);
+func CSPHeaders(next routing.Handler) routing.Handler {
+	return func(request *httpx.Request) *httpx.Response {
+		nonce := str.Random(32)
 
-    view::use_csp_nonce(&nonce);
+		view.UseCSPNonce(request.Context(), nonce)
 
-    let response = next.run(request).await;
+		response := next(request)
 
-    response.with_header(
-        "content-security-policy",
-        format!("script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'nonce-{nonce}'"),
-    )
+		return response.WithHeader(
+			"Content-Security-Policy",
+			fmt.Sprintf("script-src 'nonce-%s' 'strict-dynamic'; style-src 'nonce-%s'", nonce, nonce),
+		)
+	}
 }
 ```
 
-Once set, every `<script>` and `<link>` tag that `vite(...)` and `vite_react_refresh()` emit includes `nonce="..."`. For an inline script in a template, such as applying a visitor's theme before the page paints, call `csp_nonce()`:
+Once set, every `<script>` and `<link>` tag that `vite(...)` and `ViteReactRefresh()` emit includes `nonce="..."`. For an inline script in a template, such as applying a visitor's theme before the page paints, call `CSPNonce()`:
 
 ```html
 <script nonce="{{ csp_nonce() }}">
@@ -526,7 +532,7 @@ Once set, every `<script>` and `<link>` tag that `vite(...)` and `vite_react_ref
 </script>
 ```
 
-In a handler or middleware, `view::csp_nonce()` returns the same nonce as an `Option<String>`.
+In a handler or middleware, `view.CSPNonce()` returns the same nonce as an `string`.
 
 <a name="subresource-integrity"></a>
 #### Subresource integrity
@@ -561,24 +567,24 @@ The `url` function generates an absolute URL for a path in your application:
 <a href="{{ url("/about") }}">About us</a>
 ```
 
-The `route` function generates a URL for one of your routes by naming its handler's path as printed by `route:list`. The trailing segments are enough, such as `posts::show` for `app::http::handlers::posts::show`:
+The `route` function generates a URL for one of your routes by naming its handler's path as printed by `route:list`. The trailing segments are enough, such as `posts.show` for `app/http/handlers/posts.Show`:
 
 ```html
-<a href="{{ route("posts::show", post) }}">{{ post.title }}</a>
+<a href="{{ route("posts.show", post) }}">{{ post.title }}</a>
 ```
 
-Positional arguments fill route `{placeholders}` in order, matching [`laravel::url::route`](urls.md#route-parameters). Passing a map or model fills the placeholder with its `id`, or with the column named in the placeholder (such as `slug` for `{post:slug}`). Keyword arguments fill placeholders by name or append to the query string:
+Positional arguments fill route `{placeholders}` in order, matching [`url.Route`](urls.md#route-parameters). Passing a map or model fills the placeholder with its `id`, or with the column named in the placeholder (such as `slug` for `{post:slug}`). Keyword arguments fill placeholders by name or append to the query string:
 
 ```html
-{{ route("posts::index") }}                  {# http://localhost/posts #}
-{{ route("posts::show", post) }}             {# http://localhost/posts/1 #}
-{{ route("comments::show", post, comment) }} {# http://localhost/posts/1/comments/2 #}
-{{ route("posts::index", page=2) }}          {# http://localhost/posts?page=2 #}
+{{ route("posts.index") }}                  {# http://localhost/posts #}
+{{ route("posts.show", post) }}             {# http://localhost/posts/1 #}
+{{ route("comments.show", post, comment) }} {# http://localhost/posts/1/comments/2 #}
+{{ route("posts.index", page=2) }}          {# http://localhost/posts?page=2 #}
 ```
 
 If more than one handler ends with the path you provided, rendering fails with an error listing the matches so you can include more of the module path.
 
-To link to an asset shipped by a [package](packages.md#assets), call `vendor_asset`, such as `&#123;&#123; vendor_asset("inspire", "inspire.css") &#125;&#125;`.
+To link to an asset shipped by a [package](packages.md#assets), call `VendorAsset`, such as `&#123;&#123; VendorAsset("inspire", "inspire.css") &#125;&#125;`.
 
 > [!WARNING]
 > Because template strings aren't checked by the Go compiler, renaming a handler or module breaks any template that names it. Write HTTP tests that render your views to catch broken route names early.
@@ -595,12 +601,12 @@ The `head` function renders the page's title, description, canonical link, and o
 </head>
 ```
 
-Handlers customize a page's metadata with `head::merge` before returning the view.
+Handlers customize a page's metadata with `head.Merge` before returning the view.
 
 <a name="forms-and-csrf"></a>
 ### Forms and CSRF
 
-Forms posting to routes in the `web` group must include the session's [CSRF token](csrf.md). Call `csrf_field()` inside the form to render the hidden `_token` input:
+Forms posting to routes in the `web` group must include the session's [CSRF token](csrf.md). Call `CSRFField()` inside the form to render the hidden `_token` input:
 
 ```html
 <form method="POST" action="/profile">
@@ -610,12 +616,12 @@ Forms posting to routes in the `web` group must include the session's [CSRF toke
 </form>
 ```
 
-Call `csrf_token()` to output the raw CSRF token string for JavaScript clients sending an `X-CSRF-TOKEN` header. To learn more about sending the CSRF token from JavaScript, check out the CSRF protection guide's section on [JavaScript and Inertia](csrf.md#javascript-and-inertia).
+Call `CSRFToken()` to output the raw CSRF token string for JavaScript clients sending an `X-CSRF-TOKEN` header. To learn more about sending the CSRF token from JavaScript, check out the CSRF protection guide's section on [JavaScript and Inertia](csrf.md#javascript-and-inertia).
 
 Because HTML forms only support `GET` and `POST`, include a hidden `_method` field for `PUT`, `PATCH`, and `DELETE` routes using [form method spoofing](routing.md#form-method-spoofing):
 
 ```html
-<form method="POST" action="{{ route("posts::destroy", post) }}">
+<form method="POST" action="{{ route("posts.destroy", post) }}">
     {{ csrf_field() }}
     <input type="hidden" name="_method" value="DELETE">
 
@@ -655,7 +661,7 @@ The `session` function reads a key from the [session](session.md), such as a fla
 {% endif %}
 ```
 
-`csrf_token()`, `csrf_field()`, and `session(..)` require a session and work only in views rendered for routes in the `web` group.
+`CSRFToken()`, `CSRFField()`, and `session(..)` require a session and work only in views rendered for routes in the `web` group.
 
 <a name="filters"></a>
 ## Filters
@@ -671,7 +677,7 @@ Filters transform values using the `|` operator. They accept optional arguments 
 <a name="available-filters"></a>
 ### Available filters
 
-These are the filters you'll reach for most often. Check out [MiniJinja's filter reference](https://docs.rs/minijinja/latest/minijinja/filters/index.html) for the complete list.
+These are the filters you'll reach for most often. Check out [Go template engine's filter reference](https://pkg.go.dev/text/template/latest/minijinja/filters/index.html) for the complete list.
 
 | Strings | Description |
 | --- | --- |
@@ -704,9 +710,9 @@ These are the filters you'll reach for most often. Check out [MiniJinja's filter
 
 | Dates | Description |
 | --- | --- |
-| `date(format)` | Formats a date in UTC using [strftime syntax](https://docs.rs/jiff/latest/jiff/fmt/strtime/): `created_at\|date` renders `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` renders `Oct 5, 14:30`. Pass `tz="America/Chicago"` for another timezone. |
-| `for_humans` | Formats a relative time such as `3 minutes ago` or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time). |
-| `compact_for_humans` | Abbreviates the unit in a relative time: `&#123;&#123; post.created_at\|compact_for_humans &#125;&#125;` renders `3m ago` instead of `3 minutes ago`. |
+| `date(format)` | Formats a date in UTC using [strftime syntax](https://pkg.go.dev/time/latest/jiff/fmt/strtime/): `created_at|date` renders `October 5, 2026`, and `created_at|date("Jan 2, 15:04")` renders `Oct 5, 14:30`. Pass `tz="America/Chicago"` for another timezone. |
+| `ForHumans` | Formats a relative time such as `3 minutes ago` or `in 2 hours`, measured from [`time.Now()`](time.md#the-current-time). |
+| `CompactForHumans` | Abbreviates the unit in a relative time: `&#123;&#123; post.CreatedAt|compact_for_humans &#125;&#125;` renders `3m ago` instead of `3 minutes ago`. |
 
 These filters accept ISO date and timestamp strings serialized by your models, such as `2026-10-05T14:30:00Z` and `2026-10-05`.
 
@@ -727,33 +733,39 @@ These filters accept ISO date and timestamp strings serialized by your models, s
 <a name="custom-filters-and-functions"></a>
 ### Custom filters and functions
 
-When the built-in filters don't cover what you need, register your own inside `with_views` in `src/app.rs` using `views.minijinja(...)`. Each filter or function is a regular Go function or closure:
+When the built-in filters don't cover what you need, register your own inside `WithViews` in `cmd/app/main.go` using `views.minijinja(...)`. Each filter or function is a regular Go function or closure:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+	"fmt"
+	"time"
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/view"
+)
 
-Application::configure()
-    .with_views(|views, _| {
-        views.minijinja(|environment| {
-            environment.add_filter("money", |cents: i64| {
-                format!("${}.{:02}", cents / 100, cents % 100)
-            });
+foundation.New(func(app *foundation.Application) {
+	app.WithViews(func(v *view.Factory) {
+		v.AddFilter("money", func(cents int64) string {
+			return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+		})
 
-            environment.add_function("year", || laravel::now().year());
-        });
-    })
+		v.AddFunction("year", func() int {
+			return time.Now().Year()
+		})
+	})
+})
 ```
 
 ```html
 {{ order.total|money }} &copy; {{ year() }}
 ```
 
-A package may register custom filters and functions by calling `app.views().minijinja(...)` inside its [service provider's](packages.md#service-providers) `register` method. Laravel re-exports MiniJinja at `laravel::view::minijinja` for types such as `Value`, and the [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate provides additional filters like `truncate` and `wordcount`.
+A package may register custom filters and functions by calling `app.views().minijinja(...)` inside its [service provider's](packages.md#service-providers) `register` method. Laravel re-exports Go template engine at `view/goninja` for types such as `Value`, and the [`minijinja-contrib`](https://pkg.go.dev/text/template-contrib) package provides additional filters like `truncate` and `wordcount`.
 
 <a name="functions"></a>
 ## Functions
 
-In addition to [Laravel's helpers](#laravels-helpers) and `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), MiniJinja provides these built-in functions:
+In addition to [Laravel's helpers](#laravels-helpers) and `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), Go template engine provides these built-in functions:
 
 | Function | Description |
 | --- | --- |

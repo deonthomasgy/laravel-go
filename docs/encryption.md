@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Encryption
 
@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes you need to store a secret that you'll read back later, such as a user's API token for another service. A [hash](hashing.md) won't do, because you can't get the value back from it. The `laravel::crypt` module encrypts values with AES-256 and signs each one with a message authentication code (MAC), so a value that someone has changed fails to decrypt.
+Sometimes you need to store a secret that you'll read back later, such as a user's API token for another service. A [hash](hashing.md) won't do, because you can't get the value back from it. The `crypt` module encrypts values with AES-256 and signs each one with a message authentication code (MAC), so a value that someone has changed fails to decrypt.
 
 Laravel also uses the encrypter for your [cookies](cookies.md), including the session cookie, so your application depends on it even if you never call the module yourself.
 
@@ -59,164 +59,185 @@ Existing database values remain encrypted under the old key until they are rewri
 <a name="using-the-encrypter"></a>
 ## Using the encrypter
 
-The `laravel::crypt` module provides functions for encrypting and decrypting strings and serializable values directly. If you want Laravel to handle encryption and decryption automatically on a model field, check out [Encrypting model columns](#encrypting-model-columns).
+The `crypt` module provides functions for encrypting and decrypting strings and serializable values directly. If you want Laravel to handle encryption and decryption automatically on a model field, check out [Encrypting model columns](#encrypting-model-columns).
 
 <a name="encrypting-a-value"></a>
 ### Encrypting a value
 
-You may encrypt a string with `encrypt_string`. Suppose your `users` table has a nullable `github_token` column stored in a `String` field and your settings page lets users paste a GitHub token. This handler encrypts the GitHub token before storing it:
+You may encrypt a string with `EncryptString`. Suppose your `users` table has a nullable `github_token` column stored in a `string` field and your settings page lets users paste a GitHub token. This handler encrypts the GitHub token before storing it:
 
-```rust
-use laravel::crypt;
-use laravel::model::update;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/crypt"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-#[laravel::input]
-#[validate(authenticated)]
-pub struct GitHubToken {
-    #[validate(required)]
-    token: String,
+type GitHubToken struct {
+	Token string `validate:"required"`
 }
 
-pub async fn store(
-    Authenticated(mut user): Authenticated<User>,
-    Valid(form): Valid<GitHubToken>,
-) -> laravel::Result<Redirect> {
-    let github_token = crypt::encrypt_string(&form.token)?;
+func Store(r *httpx.Request) *httpx.Response {
+	var form GitHubToken
+	if err := r.Validate(&form); err != nil {
+		return httpx.JSONError(err, 422)
+	}
 
-    update!(user { github_token: Some(github_token) }).await?;
+	user := r.User()
+	githubToken, err := crypt.EncryptString(form.Token)
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    Ok(Redirect::to("/settings"))
+	user.Update(r.Context(), map[string]any{"github_token": githubToken})
+
+	return httpx.Redirect("/settings")
 }
 ```
 
 <a name="decrypting-a-value"></a>
 ### Decrypting a value
 
-You may decrypt a value with `decrypt_string`. It returns an error when the value can't be decrypted, such as when someone changed it, or when it was encrypted with a key you no longer have. This handler decrypts the token that the handler above stored, to sync the user's repositories:
+You may decrypt a value with `DecryptString`. It returns an error when the value can't be decrypted, such as when someone changed it, or when it was encrypted with a key you no longer have. This handler decrypts the token that the handler above stored, to sync the user's repositories:
 
-```rust
-use laravel::crypt;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/crypt"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-pub async fn sync(user: Authenticated<User>) -> laravel::Result<Redirect> {
-    let Some(encrypted) = &user.github_token else {
-        return Ok(Redirect::to("/settings"));
-    };
+func Sync(r *httpx.Request) *httpx.Response {
+	user := r.User()
+	if user.GitHubToken == nil {
+		return httpx.Redirect("/settings")
+	}
 
-    let Ok(token) = crypt::decrypt_string(encrypted) else {
-        return Ok(
-            Redirect::to("/settings")
-                .with("status", "Please connect your GitHub account again."),
-        );
-    };
+	token, err := crypt.DecryptString(*user.GitHubToken)
+	if err != nil {
+		return httpx.Redirect("/settings").
+			With("status", "Please connect your GitHub account again.")
+	}
 
-    // Call GitHub with the token...
+	// Call GitHub with the token...
 
-    Ok(Redirect::to("/repositories"))
+	return httpx.Redirect("/repositories")
 }
 ```
 
-When you don't need to handle the failure, return it with `crypt::decrypt_string(encrypted)?`, and the request gets a server error instead.
+When you don't need to handle the failure, return it with `crypt.DecryptString(encrypted)`, and the request gets a server error instead.
 
 <a name="encrypting-other-types"></a>
 ### Encrypting other types
 
-To encrypt a value that isn't a string, such as a struct, use `encrypt`. It encrypts any value that implements `Serialize`, as JSON, and `decrypt` turns it back into your type. This [social login](social-login.md) callback stores the tokens GitHub issues, in a nullable `github_token` column:
+To encrypt a value that isn't a string, such as a struct, use `encrypt`. It encrypts any value that implements `json.Marshaler`, as JSON, and `decrypt` turns it back into your type. This [social login](social-login.md) callback stores the tokens GitHub issues, in a nullable `github_token` column:
 
-```rust
-use laravel::auth::social::{self, Provider};
-use laravel::crypt;
-use laravel::model::update;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/auth/social"
+	"github.com/deonthomasgy/laravel-go/framework/crypt"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-pub async fn github_callback(
-    Authenticated(mut user): Authenticated<User>,
-) -> laravel::Result<Redirect> {
-    let token = social::user(Provider::GITHUB).await?.token;
+func GitHubCallback(r *httpx.Request) *httpx.Response {
+	socialUser, err := social.User(r.Context(), social.GitHub)
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    let github_token = crypt::encrypt(token)?;
+	githubToken, err := crypt.Encrypt(socialUser.Token)
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    update!(user { github_token: Some(github_token) }).await?;
+	user := r.User()
+	user.Update(r.Context(), map[string]any{"github_token": githubToken})
 
-    Ok(Redirect::to("/repositories"))
+	return httpx.Redirect("/repositories")
 }
 ```
 
 When you read the column back, name the type that `decrypt` should return:
 
-```rust
-if let Some(encrypted) = &user.github_token {
-    let token: social::Token = crypt::decrypt(encrypted)?;
+```go
+if user.GitHubToken != nil {
+	var token social.Token
+	if err := crypt.Decrypt(*user.GitHubToken, &token); err != nil {
+		return err
+	}
 
-    // Call GitHub with token.access...
+	// Call GitHub with token.Access...
 }
 ```
 
 <a name="encrypting-model-columns"></a>
 ## Encrypting model columns
 
-When storing sensitive values on a model, such as a third-party API token entered on a settings page, declare the field as `Encrypted<String>`. Laravel encrypts the value automatically on create and update, and decrypts it when loading the model so your application code works with plaintext while the database stores only ciphertext.
+When storing sensitive values on a model, such as a third-party API token entered on a settings page, declare the field as `crypt.Encrypted[string]`. Laravel encrypts the value automatically on create and update, and decrypts it when loading the model so your application code works with plaintext while the database stores only ciphertext.
 
-Ciphertext is longer than the value it encrypts, and its length varies, so give the column a `text` type in its migration, such as `table.text("github_token").nullable()`. Then declare the field on the model:
+Ciphertext is longer than the value it encrypts, and its length varies, so give the column a `text` type in its migration, such as `table.String("github_token").Nullable()`. Then declare the field on the model:
 
-```rust
-// src/models/user.rs
-use laravel::crypt::Encrypted;
-use laravel::model::model;
+```go
+// app/models/user.go
+package models
 
-#[model]
-pub struct User {
-    pub id: i64,
-    pub name: String,
-    #[serde(skip)]
-    pub github_token: Option<Encrypted<String>>,
+import "github.com/deonthomasgy/laravel-go/framework/crypt"
+
+type User struct {
+	ID          int64                    `json:"id" db:"id"`
+	Name        string                   `json:"name" db:"name"`
+	GitHubToken *crypt.Encrypted[string] `json:"-" db:"github_token"`
 }
 ```
 
-Like a [password hash](hashing.md), encrypted values stay off serialized responses by default. `Encrypted<T>` redacts its `Debug` output as `Encrypted([redacted])` and does not implement `Serialize`, so models will not compile unless the field is marked `#[serde(skip)]`. When a response explicitly needs the plaintext value, pass it manually.
+Like a [password hash](hashing.md), encrypted values stay off serialized responses by default. `Encrypted<T>` redacts its `Debug` output as `Encrypted([redacted])` and does not implement `json.Marshaler`, so models will not compile unless the field is marked ``json:"-"``. When a response explicitly needs the plaintext value, pass it manually.
 
 A create or update accepts the plain value. For example, this handler stores an API token submitted from a settings form:
 
-```rust
-use laravel::model::update;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-#[laravel::input]
-#[validate(authenticated)]
-pub struct GitHubToken {
-    #[validate(required)]
-    token: String,
+type GitHubToken struct {
+	Token string `validate:"required"`
 }
 
-pub async fn store(
-    Authenticated(mut user): Authenticated<User>,
-    Valid(form): Valid<GitHubToken>,
-) -> laravel::Result<Redirect> {
-    update!(user { github_token: &form.token }).await?;
+func Store(r *httpx.Request) *httpx.Response {
+	var form GitHubToken
+	if err := r.Validate(&form); err != nil {
+		return httpx.JSONError(err, 422)
+	}
 
-    Ok(Redirect::to("/settings"))
+	user := r.User()
+	user.Update(r.Context(), map[string]any{"github_token": form.Token})
+
+	return httpx.Redirect("/settings")
 }
 ```
 
-A loaded model holds the decrypted value. `Encrypted<String>` derefs to `String` (and `&str`) and implements `AsRef<str>`, so you can pass it directly to functions expecting `&str` or `impl AsRef<str>`:
+A loaded model holds the decrypted value. `crypt.Encrypted[string]` derefs to `string` (and `string`) and implements `AsRef<str>`, so you can pass it directly to functions expecting `string` or `string`:
 
-```rust
-use laravel::http::client;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/http/client"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-pub async fn sync(user: Authenticated<User>) -> laravel::Result<Redirect> {
-    let Some(token) = &user.github_token else {
-        return Ok(Redirect::to("/settings"));
-    };
+func Sync(r *httpx.Request) *httpx.Response {
+	user := r.User()
+	if user.GitHubToken == nil {
+		return httpx.Redirect("/settings")
+	}
 
-    let response = client::get("https://api.github.com/user/repos")
-        .token(token)
-        .await?;
+	resp, err := client.Get(r.Context(), "https://api.github.com/user/repos").
+		Token(user.GitHubToken).
+		Send()
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    // ...
+	// ...
 
-    Ok(Redirect::to("/repositories"))
+	return httpx.Redirect("/repositories")
 }
 ```
 
@@ -225,79 +246,79 @@ Loading decrypts with your current key, then with each key in `APP_PREVIOUS_KEYS
 <a name="encrypted-lists-and-structs"></a>
 ### Lists and structs
 
-To encrypt a list or a map, declare the field as `Encrypted<Vec<T>>`, `Encrypted<HashMap<K, V>>`, or `Encrypted<serde_json::Value>`, and Laravel encrypts its JSON. This field holds a user's two-factor recovery codes:
+To encrypt a list or a map, declare the field as `crypt.Encrypted[[]T]`, `crypt.Encrypted[map[string]any]`, or `crypt.Encrypted[any]`, and Laravel encrypts its JSON. This field holds a user's two-factor recovery codes:
 
-```rust
-use laravel::crypt::Encrypted;
-
-#[serde(skip)]
-pub recovery_codes: Option<Encrypted<Vec<String>>>,
+```go
+type RecoveryCodes struct {
+	Codes crypt.Encrypted[[]string] `json:"-"`
+}
 ```
 
-A create or an update takes the plain list, as in `update!(user { recovery_codes: codes })`, and the loaded field derefs to it, so `user.recovery_codes.as_ref().map(|codes| codes.len())` counts the codes.
+A create or an update takes the plain list, as in `user.Update(ctx, map[string]any{"recovery_codes": codes})`, and the loaded field derefs to it, so `len(user.RecoveryCodes.Value())` counts the codes.
 
-To encrypt a struct of your own, derive [`db::Json`](database.md#json-collections-and-identifiers) on it, as you would for a JSON column. Here, a project stores the URL and signing secret of a webhook it calls after each deployment:
+To encrypt a struct of your own, implementation [`json tag`](database.md#json-collections-and-identifiers) on it, as you would for a JSON column. Here, a project stores the URL and signing secret of a webhook it calls after each deployment:
 
-```rust
-use laravel::crypt::Encrypted;
-use laravel::db;
-use laravel::model::{model, update};
-use serde::{Deserialize, Serialize};
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/crypt"
+)
 
-#[derive(Clone, Debug, Serialize, Deserialize, db::Json)]
-pub struct DeployHook {
-    pub url: String,
-    pub secret: String,
+type DeployHook struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
 }
 
-#[model]
-pub struct Project {
-    pub id: i64,
-    #[serde(skip)]
-    pub deploy_hook: Option<Encrypted<DeployHook>>,
+type Project struct {
+	ID         int64                       `json:"id"`
+	DeployHook crypt.Encrypted[DeployHook] `json:"-" db:"json"`
 }
 
-let hook = DeployHook { url, secret };
-
-update!(project { deploy_hook: hook }).await?;
+func Example(project *Project, url, secret string) error {
+	hook := DeployHook{URL: url, Secret: secret}
+	return project.Update(map[string]any{"deploy_hook": hook})
+}
 ```
 
-The [social login](social-login.md) `Token` type also works inside `Encrypted<Token>` for storing OAuth tokens. `Encrypted<String>` encrypts the raw string, while other types are serialized to JSON first.
+The [social login](social-login.md) `Token` type also works inside `Encrypted<Token>` for storing OAuth tokens. `crypt.Encrypted[string]` encrypts the raw string, while other types are serialized to JSON first.
 
 <a name="querying-encrypted-columns"></a>
 ### Querying encrypted columns
 
-Because encrypting the same value twice produces different ciphertexts, databases cannot filter directly by an encrypted value. As a result, typed columns like `User::github_token` do not expose value comparison methods (`User::github_token.eq(token)` will not compile), though `is_null()` still works on `Option` columns. When you need to look up a record by a secret such as an API key, store a one-way [hash](hashing.md) alongside it in a separate indexed column and query that column instead.
+Because encrypting the same value twice produces different ciphertexts, databases cannot filter directly by an encrypted value. As a result, typed columns like `"github_token"` do not expose value comparison methods (`Where("github_token", token)` will not compile), though `IsNull()` still works on `*T` columns. When you need to look up a record by a secret such as an API key, store a one-way [hash](hashing.md) alongside it in a separate indexed column and query that column instead.
 
 <a name="re-encrypting-columns"></a>
 ### Re-encrypting columns with a new key
 
-After [rotating your encryption key](#gracefully-rotating-encryption-keys), existing database rows remain encrypted under the old key until rewritten. Assigning the column in an update re-encrypts it with the current key, whereas leaving it unchanged skips writing. Check `uses_previous_key()` to identify rows that still need re-encryption before removing the old key from `APP_PREVIOUS_KEYS`:
+After [rotating your encryption key](#gracefully-rotating-encryption-keys), existing database rows remain encrypted under the old key until rewritten. Assigning the column in an update re-encrypts it with the current key, whereas leaving it unchanged skips writing. Check `UsesPreviousKey()` to identify rows that still need re-encryption before removing the old key from `APP_PREVIOUS_KEYS`:
 
-```rust
-use laravel::console::{Console, command};
-use laravel::model::update;
-use laravel::stream::TryStreamExt;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/console"
+	"github.com/deonthomasgy/laravel-go/app/models"
+	"github.com/deonthomasgy/laravel-go/framework/orm"
+)
 
-use crate::models::User;
+// ReencryptTokens encrypts every user's GitHub token with the current key.
+func ReencryptTokens(c *console.Console) error {
+	ctx := c.Context()
+	err := orm.Query[models.User]().
+		WhereNotNull("github_token").
+		ChunkById(ctx, 100, func(users []models.User) error {
+			for _, user := range users {
+				if user.GitHubToken != nil && user.GitHubToken.UsesPreviousKey() {
+					user.Update(ctx, map[string]any{
+						"github_token": user.GitHubToken.Value(),
+					})
+				}
+			}
+			return nil
+		})
 
-/// Encrypt every user's GitHub token with the current key.
-#[command("users:reencrypt-tokens")]
-pub async fn reencrypt_tokens(console: &mut Console) -> laravel::Result<()> {
-    let mut users = User::query().filter(!User::github_token.is_null()).lazy_by_id(100);
+	if err != nil {
+		return err
+	}
 
-    while let Some(mut user) = users.try_next().await? {
-        let Some(token) = user.github_token.clone() else {
-            continue;
-        };
-
-        if token.uses_previous_key() {
-            update!(user { github_token: token.into_inner() }).await?;
-        }
-    }
-
-    console.success("Tokens re-encrypted.");
-
-    Ok(())
+	c.Success("Tokens re-encrypted.")
+	return nil
 }
 ```

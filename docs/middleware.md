@@ -1,4 +1,4 @@
-> **Laravel Go status:** The core behavior described here is available in the current release. Reference examples are preserved exactly from the Laravel documentation as requested.
+> **Laravel Go status:** The core behavior described here is available in the current release. All examples use Go APIs for the Laravel Go project.
 
 # Middleware
 
@@ -35,22 +35,21 @@ You may write middleware of your own for all kinds of tasks besides authenticati
 <a name="defining-middleware"></a>
 ## Defining middleware
 
-A middleware is an async function marked with `#[middleware]`. It receives the request and `next`, which passes the request on to the rest of your application, and it returns the response. You may keep your middleware in `src/http/middleware`. For example, this middleware only lets a request through when it carries the right API token:
+A middleware is an asynchronous function defined with `routing.Middleware`. It receives the request and `next`, which passes the request on to the rest of your application, and it returns the response. You may keep your middleware in `src/http/middleware`. For example, this middleware only lets a request through when it carries the right API token:
 
-```rust
-use laravel::http::{Next, Request, Response, middleware};
+```go
+func EnsureTokenIsValid(next routing.Handler) routing.Handler {
+    return func(req *httpx.Request) *httpx.Response {
+        if req.Header("x-api-token") != "my-secret-token" {
+            return httpx.JSONError(403, "Forbidden")
+        }
 
-#[middleware]
-pub async fn ensure_token_is_valid(request: Request, next: Next) -> laravel::Result<Response> {
-    if request.header("x-api-token") != Some("my-secret-token") {
-        laravel::abort!(403);
+        return next(req)
     }
-
-    Ok(next.run(request).await)
 }
 ```
 
-If the token doesn't match, the middleware stops the request with a `403` [error page](errors.md). Otherwise, `next.run(request)` passes the request deeper into your application, and the middleware returns the response that comes back. A middleware that never fails may return `Response` instead of `laravel::Result<Response>`.
+If the token doesn't match, the middleware stops the request with a `403` [error page](errors.md). Otherwise, `next(req)` passes the request deeper into your application, and the middleware returns the response that comes back. A middleware that never fails may return `Response` instead of `*httpx.Response`.
 
 > [!NOTE]
 > This example only reads a header. Laravel doesn't read a request's body until something asks for it, so a middleware that needs form or JSON input has to load the body first. To learn more, check out the requests guide's section on [input in middleware](requests.md#input-in-middleware).
@@ -60,43 +59,48 @@ If the token doesn't match, the middleware stops the request with a `403` [error
 
 A middleware may ask for the same arguments a handler does, such as a [service](container.md), a [configuration section](configuration.md#your-own-config-sections), a [route parameter](routing.md#route-parameters), or the logged-in user. Put these arguments before `request`. For example, this middleware logs which user made each request:
 
-```rust
-use laravel::auth::Auth;
-use laravel::http::{Next, Request, Response, middleware};
+```go
+import (
+    "log"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-#[middleware]
-pub async fn log_user(
-    auth: Auth<User>,
-    request: Request,
-    next: Next,
-) -> laravel::Result<Response> {
-    if let Some(user) = auth.user().await? {
-        tracing::info!(user.id = user.id, path = request.path(), "Handling request");
+func LogUser(next routing.Handler) routing.Handler {
+    return func(req *httpx.Request) *httpx.Response {
+        if user, err := auth.User(req.Context()); err == nil && user != nil {
+            log.Printf("Handling request for user: %d, path: %s", user.ID, req.URL.Path)
+        }
+
+        return next(req)
     }
-
-    Ok(next.run(request).await)
 }
 ```
 
-Keep in mind that `log_user` can only find the logged-in user after the session has started, and global middleware run before that happens. So instead of registering a middleware like this globally, attach it to your routes or add it to the `web` middleware group.
+Keep in mind that `LogUser` can only find the logged-in user after the session has started, and global middleware run before that happens. So instead of registering a middleware like this globally, attach it to your routes or add it to the `web` middleware group.
 
 <a name="middleware-and-responses"></a>
 ### Middleware and responses
 
 Some middleware do their work after the handler, such as adding a header to every response. Code before `next.run` runs before your handler, and code after it runs once the response is ready. For example, this middleware measures how long the request took, and adds a `Server-Timing` header to the response:
 
-```rust
-use std::time::Instant;
+```go
+import (
+    "fmt"
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-use laravel::http::{Next, Request, Response, middleware};
+func AddServerTiming(next routing.Handler) routing.Handler {
+    return func(req *httpx.Request) *httpx.Response {
+        start := time.Now()
 
-#[middleware]
-pub async fn add_server_timing(request: Request, next: Next) -> Response {
-    let started = Instant::now();
+        res := next(req)
 
-    let response = next.run(request).await;
-
-    response.with_header("server-timing", format!("app;dur={}", started.elapsed().as_millis()))
+        return res.WithHeader("server-timing", fmt.Sprintf("app;dur=%d", time.Since(start).Milliseconds()))
+    }
 }
 ```
 
@@ -106,23 +110,22 @@ pub async fn add_server_timing(request: Request, next: Next) -> Response {
 <a name="global-middleware"></a>
 ### Global middleware
 
-To run a middleware on every HTTP request to your application, such as the `add_server_timing` middleware above, append it to the global middleware in `src/app.rs`:
+To run a middleware on every HTTP request to your application, such as the `AddServerTiming` middleware above, append it to the global middleware in `app.go`:
 
-```rust
-use crate::http::middleware::add_server_timing;
-
-Application::configure()
-    .with_middleware(|middleware, _| {
-        middleware.append(add_server_timing);
+```go
+foundation.New(func(app *foundation.Application) {
+    app.WithMiddleware(func(middleware *middleware.Manager, _ *config.Config) {
+        middleware.Append(AddServerTiming)
     })
+})
 ```
 
 `append` adds the middleware to the end of the global middleware, and `prepend` adds it to the beginning. The closure's second argument is your application's configuration, so you may add a middleware only in some environments. For example, this adds the timing header only while debug mode is on:
 
-```rust
-.with_middleware(|middleware, config| {
-    if config.app.debug {
-        middleware.append(add_server_timing);
+```go
+app.WithMiddleware(func(middleware *middleware.Manager, cfg *config.Config) {
+    if cfg.GetBool("app.debug") {
+        middleware.Append(AddServerTiming)
     }
 })
 ```
@@ -132,22 +135,22 @@ Application::configure()
 
 Most middleware belong on some routes rather than all of them. To assign middleware to a route or a [route group](routing.md#route-groups), call `middleware` in your route file:
 
-```rust
-use laravel::auth::Authenticate;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/auth"
 
-route.get("/profile", profile::show).middleware(Authenticate);
+route.Get("/profile", profile.Show).Use(auth.Authenticate)
 
-route.middleware(Authenticate).group(|route| {
-    route.get("/settings", settings::show);
-});
+route.Use(auth.Authenticate).Group(func(route routing.Router) {
+    route.Get("/settings", settings.Show)
+})
 ```
 
 To assign several middleware at once, pass a tuple. Laravel runs them in the order you list them, so in this example, `Authenticate` makes sure the user is logged in before `RequireVerifiedEmail` checks their email address:
 
-```rust
-use laravel::auth::{Authenticate, RequireVerifiedEmail};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/auth"
 
-route.get("/billing", billing::show).middleware((Authenticate, RequireVerifiedEmail));
+route.Get("/billing", billing.Show).Use(auth.Authenticate, auth.RequireVerifiedEmail)
 ```
 
 <a name="middleware-groups"></a>
@@ -155,60 +158,63 @@ route.get("/billing", billing::show).middleware((Authenticate, RequireVerifiedEm
 
 When several routes share the same set of middleware, such as billing pages that need a logged-in user with a verified email address, you may bundle the middleware into a `MiddlewareGroup`. Build the group in a function, then attach it to your routes as you would a single middleware:
 
-```rust
-use laravel::auth::{Authenticate, RequireVerifiedEmail};
-use laravel::http::MiddlewareGroup;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-pub fn verified() -> MiddlewareGroup {
-    MiddlewareGroup::new().with(Authenticate).with(RequireVerifiedEmail)
+func Verified() []routing.Middleware {
+    return []routing.Middleware{auth.Authenticate, auth.RequireVerifiedEmail}
 }
 
-pub fn routes(route: &mut Router) {
-    route.prefix("/billing").middleware(verified()).group(|route| {
+func RegisterRoutes(route routing.Router) {
+    route.Prefix("/billing").Use(Verified()...).Group(func(route routing.Router) {
         // ...
-    });
+    })
 }
 ```
 
-Laravel also has two groups of its own. Routes in `src/routes/web.rs` run within the `web` group, and routes in `src/routes/api.rs` run within the `api` group. To add a middleware to either group, call `web` or `api` in `src/app.rs`. Here, every web page gets the timing header, and every API request must carry a valid token:
+Laravel also has two groups of its own. Routes in `routes/web.go` run within the `web` group, and routes in `routes/api.go` run within the `api` group. To add a middleware to either group, call `web` or `api` in `app.go`. Here, every web page gets the timing header, and every API request must carry a valid token:
 
-```rust
-.with_middleware(|middleware, _| {
-    middleware.web(|web| {
-        web.append(add_server_timing);
-    });
+```go
+app.WithMiddleware(func(middleware *middleware.Manager, _ *config.Config) {
+    middleware.Web(func(web *middleware.Group) {
+        web.Append(AddServerTiming)
+    })
 
-    middleware.api(|api| {
-        api.prepend(ensure_token_is_valid);
-    });
+    middleware.Api(func(api *middleware.Group) {
+        api.Prepend(EnsureTokenIsValid)
+    })
 })
 ```
 
 <a name="excluding-middleware"></a>
 ### Excluding middleware
 
-Sometimes a route shouldn't run one of its group's middleware. For example, Stripe can't send a CSRF token with its webhook requests, so your webhook route needs to skip the `web` group's CSRF protection. Call `without_middleware` with the middleware's type:
+Sometimes a route shouldn't run one of its group's middleware. For example, Stripe can't send a CSRF token with its webhook requests, so your webhook route needs to skip the `web` group's CSRF protection. Call `WithoutMiddleware` with the middleware's type:
 
-```rust
-use laravel::http::middleware::PreventRequestForgery;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/middleware"
 
-route
-    .post("/webhooks/stripe", webhooks::stripe)
-    .without_middleware::<PreventRequestForgery>();
+route.Post("/webhooks/stripe", webhooks.Stripe).
+    WithoutMiddleware(middleware.PreventRequestForgery)
 ```
 
-If several routes need the same exception, such as all of your webhooks, call `without_middleware` before `group` instead. The routes in nested groups skip the middleware too:
+If several routes need the same exception, such as all of your webhooks, call `WithoutMiddleware` before `group` instead. The routes in nested groups skip the middleware too:
 
-```rust
-route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|route| {
-    route.post("/stripe", webhooks::stripe);
-    route.post("/github", webhooks::github);
-});
+```go
+route.Prefix("/webhooks").
+    WithoutMiddleware(middleware.PreventRequestForgery).
+    Group(func(route routing.Router) {
+        route.Post("/stripe", webhooks.Stripe)
+        route.Post("/github", webhooks.Github)
+    })
 ```
 
-To exclude a middleware you wrote with `#[middleware]`, name its function, as in `without_middleware::<ensure_token_is_valid>()`.
+To exclude a middleware you wrote with `routing.Middleware`, name its function, as in `WithoutMiddleware(EnsureTokenIsValid)`.
 
-`without_middleware` can't exclude a global middleware, because global middleware run before Laravel knows which route matched. To change a global middleware, [replace or remove](#customizing-the-defaults) it.
+`WithoutMiddleware` can't exclude a global middleware, because global middleware run before Laravel knows which route matched. To change a global middleware, [replace or remove](#customizing-the-defaults) it.
 
 <a name="ordering"></a>
 ### Ordering
@@ -216,7 +222,7 @@ To exclude a middleware you wrote with `#[middleware]`, name its function, as in
 When a request reaches a route, its middleware run in this order:
 
 1. The global middleware, which run on every request.
-2. The `web` or `api` middleware group, depending on whether the route is defined in `src/routes/web.rs` or `src/routes/api.rs`.
+2. The `web` or `api` middleware group, depending on whether the route is defined in `routes/web.go` or `routes/api.go`.
 3. Any middleware you assigned to a [route group](routing.md#route-groups) that contains the route. When groups are nested, the outer group's middleware run before the inner group's.
 4. Any middleware attached directly to the route's definition, such as `route.get(..).middleware(Authenticate)`.
 
@@ -229,36 +235,40 @@ Global middleware run before Laravel matches a route, so they also run for reque
 
 Some middleware need a value from the route that uses them, such as the role a user must have to see a page. Put these parameters after `next`. For example, say each `User` has a `role`, and some routes are only for editors or admins:
 
-```rust
-use laravel::auth::Auth;
-use laravel::http::{Next, Request, Response, middleware};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Role {
-    Editor,
-    Admin,
-}
+type Role string
 
-#[middleware]
-pub async fn ensure_role(
-    auth: Auth<User>,
-    request: Request,
-    next: Next,
-    role: Role,
-) -> laravel::Result<Response> {
-    let user = auth.user().await?;
+const (
+    RoleEditor Role = "editor"
+    RoleAdmin  Role = "admin"
+)
 
-    laravel::abort_unless(user.is_some_and(|user| user.role == role), 403)?;
+func EnsureRole(role Role) routing.Middleware {
+    return func(next routing.Handler) routing.Handler {
+        return func(req *httpx.Request) *httpx.Response {
+            user, _ := auth.User(req.Context())
 
-    Ok(next.run(request).await)
+            if user == nil || user.Role != role {
+                return httpx.JSONError(403, "Forbidden")
+            }
+
+            return next(req)
+        }
+    }
 }
 ```
 
-To use `ensure_role` on a route, call it with the role the route requires, such as `ensure_role(Role::Admin)`. You don't pass `auth`, `request`, or `next` yourself, because Laravel provides those when the request comes in. In this example, editors may update posts, but only admins may delete them:
+To use `EnsureRole` on a route, call it with the role the route requires, such as `EnsureRole(RoleAdmin)`. You don't pass `auth`, `request`, or `next` yourself, because Laravel provides those when the request comes in. In this example, editors may update posts, but only admins may delete them:
 
-```rust
-route.put("/posts/{post}", posts::update).middleware(ensure_role(Role::Editor));
-route.delete("/posts/{post}", posts::destroy).middleware(ensure_role(Role::Admin));
+```go
+route.Put("/posts/{post}", posts.Update).Use(EnsureRole(RoleEditor))
+route.Delete("/posts/{post}", posts.Destroy).Use(EnsureRole(RoleAdmin))
 ```
 
 Laravel clones the parameters for each request, so their types must implement `Clone`.
@@ -286,28 +296,32 @@ A new Laravel application comes with several middleware already registered. Some
 
 Sometimes a default middleware needs a different setting, or isn't needed at all. For example, you may want CSRF protection everywhere except your webhooks, keep a `secret` field from being trimmed, or keep empty strings as strings. `replace` swaps in a middleware configured differently, in the original's place, and `remove` takes one out. Both look through the global middleware and the `web` and `api` groups. If the middleware appears in more than one of them, such as in both the `web` and `api` groups, it's replaced or removed in each:
 
-```rust
-use laravel::http::middleware::{ConvertEmptyStringsToNull, PreventRequestForgery, TrimStrings};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/middleware"
 
-.with_middleware(|middleware, _| {
-    middleware.replace(PreventRequestForgery::new().except(["webhooks/*"]));
-    middleware.replace(TrimStrings::except(["secret"]));
-    middleware.remove::<ConvertEmptyStringsToNull>();
+app.WithMiddleware(func(m *middleware.Manager, _ *config.Config) {
+    m.Replace(middleware.PreventRequestForgery, middleware.NewPreventRequestForgery(
+        middleware.WithExcept("/webhooks/*"),
+    ))
+    m.Replace(middleware.TrimStrings, middleware.NewTrimStrings(
+        middleware.WithExcept("secret"),
+    ))
+    m.Remove(middleware.ConvertEmptyStringsToNull)
 })
 ```
 
-Your `with_middleware` closure runs after every [package](packages.md#service-providers) adds its middleware, so you may use `replace` and `remove` on a package's middleware too.
+Your `WithMiddleware` closure runs after every [package](packages.md#service-providers) adds its middleware, so you may use `replace` and `remove` on a package's middleware too.
 
 <a name="trusting-proxies"></a>
 ### Trusting proxies
 
 When your application runs behind a load balancer that terminates TLS, the load balancer describes the original request in `X-Forwarded-*` headers: the client's IP address, and whether it used HTTPS. Any client can send those headers, so Laravel ignores them unless the request came through a proxy you trust. Without a trusted proxy, `request.ip()` is your load balancer's address, and URLs start with `http://`.
 
-List your load balancer's IP addresses or networks in `src/app.rs`:
+List your load balancer's IP addresses or networks in `app.go`:
 
-```rust
-.with_middleware(|middleware, _| {
-    middleware.trust_proxies(["10.0.0.0/8"]);
+```go
+app.WithMiddleware(func(middleware *middleware.Manager, _ *config.Config) {
+    middleware.TrustProxies([]string{"10.0.0.0/8"})
 })
 ```
 
@@ -325,9 +339,9 @@ Laravel builds absolute URLs, such as password reset links, from the request's h
 
 If your application also serves other hosts, list them. The list replaces the default, so include your `APP_URL`'s host too. `*.example.com` means every subdomain of `example.com`, but not `example.com` itself:
 
-```rust
-.with_middleware(|middleware, _| {
-    middleware.trust_hosts(["example.com", "*.example.com", "example.org"]);
+```go
+app.WithMiddleware(func(middleware *middleware.Manager, _ *config.Config) {
+    middleware.TrustHosts([]string{"example.com", "*.example.com", "example.org"})
 })
 ```
 
@@ -341,31 +355,30 @@ Laravel automatically adds two security headers to every response, including err
 | `X-Frame-Options: SAMEORIGIN` | Prevents other sites from embedding your pages in an `<iframe>`, while still allowing framing from your own origin. |
 | `X-Content-Type-Options: nosniff` | Tells browsers to honor the `Content-Type` header you send instead of guessing a response's type from its content. |
 
-If a response already sets either header, Laravel keeps the value you provided. If your reverse proxy or CDN already manages security headers for you, you may disable `SecurityHeaders` globally with `middleware.remove::<SecurityHeaders>()`.
+If a response already sets either header, Laravel keeps the value you provided. If your reverse proxy or CDN already manages security headers for you, you may disable `SecurityHeaders` globally with `middleware.Remove(middleware.SecurityHeaders)`.
 
-Sometimes a specific page needs to be embedded on other sites, such as a public widget. Because `SecurityHeaders` is global middleware, an individual route can't skip it with `without_middleware`. Instead, move `SecurityHeaders` from the global stack into the `web` group (and `api` if you'd like API responses to keep the headers) in `src/app.rs`:
+Sometimes a specific page needs to be embedded on other sites, such as a public widget. Because `SecurityHeaders` is global middleware, an individual route can't skip it with `WithoutMiddleware`. Instead, move `SecurityHeaders` from the global stack into the `web` group (and `api` if you'd like API responses to keep the headers) in `app.go`:
 
-```rust
-// src/app.rs
-use laravel::http::middleware::SecurityHeaders;
+```go
+// app.go
+import "github.com/deonthomasgy/laravel-go/framework/middleware"
 
-.with_middleware(|middleware, _| {
-    middleware
-        .remove::<SecurityHeaders>()
-        .web(|web| {
-            web.prepend(SecurityHeaders);
+app.WithMiddleware(func(m *middleware.Manager, _ *config.Config) {
+    m.Remove(middleware.SecurityHeaders).
+        Web(func(web *middleware.Group) {
+            web.Prepend(middleware.SecurityHeaders)
+        }).
+        Api(func(api *middleware.Group) {
+            api.Prepend(middleware.SecurityHeaders)
         })
-        .api(|api| {
-            api.prepend(SecurityHeaders);
-        });
 })
 ```
 
-Then exclude `SecurityHeaders` from the embeddable route in `src/routes/web.rs`:
+Then exclude `SecurityHeaders` from the embeddable route in `routes/web.go`:
 
-```rust
-// src/routes/web.rs
-route.get("/widget", widget::show).without_middleware::<SecurityHeaders>();
+```go
+// routes/web.go
+route.Get("/widget", widget.Show).WithoutMiddleware(middleware.SecurityHeaders)
 ```
 
 Keep in mind that moving `SecurityHeaders` out of global middleware means static files from `public/` and `404` responses for unmatched routes will no longer include these headers.
@@ -382,20 +395,19 @@ A body read into memory, such as JSON or a form, may be up to 2 MB. A multipart 
 
 `LimitBody` sets the limit for bodies read into memory, and `LimitUploads` sets the limit for multipart forms:
 
-```rust
-use laravel::http::middleware::{LimitBody, LimitUploads};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/middleware"
 
-route.post("/videos", videos::store).middleware(LimitUploads::megabytes(500));
-route.post("/imports", imports::store).middleware(LimitBody::megabytes(10));
+route.Post("/videos", videos.Store).Use(middleware.LimitUploads("500MB"))
+route.Post("/imports", imports.Store).Use(middleware.LimitBody("10MB"))
 ```
 
-Both have `bytes(..)` for an exact size, and `none()` to remove the limit, such as for a route that streams its body itself. To change the limits for every route, append them to the global middleware in `src/app.rs`:
+Both have `bytes(..)` for an exact size, and `none()` to remove the limit, such as for a route that streams its body itself. To change the limits for every route, append them to the global middleware in `app.go`:
 
-```rust
-.with_middleware(|middleware, _| {
-    middleware
-        .append(LimitBody::megabytes(8))
-        .append(LimitUploads::megabytes(64));
+```go
+app.WithMiddleware(func(m *middleware.Manager, _ *config.Config) {
+    m.Append(middleware.LimitBody("8MB")).
+      Append(middleware.LimitUploads("64MB"))
 })
 ```
 
@@ -404,23 +416,26 @@ Both have `bytes(..)` for an exact size, and `none()` to remove the limit, such 
 
 Handling a request may take up to 30 seconds. A slower request gets a `503 Service Unavailable` response. To give a route more time, set a `Timeout`:
 
-```rust
-use laravel::http::middleware::Timeout;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/middleware"
+)
 
-route.get("/reports/export", reports::export).middleware(Timeout::after(2.minutes()));
+route.Get("/reports/export", reports.Export).Use(middleware.Timeout(2 * time.Minute))
 ```
 
-`Timeout::none()` removes the limit, such as for a long poll. The timeout stops once your handler returns, so a [streamed response](responses.md#streamed-responses) may keep streaming past it.
+`middleware.Timeout(0)` removes the limit, such as for a long poll. The timeout stops once your handler returns, so a [streamed response](responses.md#streamed-responses) may keep streaming past it.
 
 <a name="rate-limiting"></a>
 ## Rate limiting
 
 Some routes are easy to abuse, such as a contact form that sends you an email or an API endpoint that does expensive work. To protect them, you may limit how many requests each client can make by adding a `Throttle` middleware to the route. Once a client goes over the limit, Laravel responds with a `429 Too Many Requests` until enough time has passed. For example, this route accepts up to 60 messages a minute from each client:
 
-```rust
-use laravel::http::middleware::Throttle;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/middleware"
 
-route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
+route.Post("/messages", messages.Store).Use(middleware.Throttle(60))
 ```
 
 To learn more, including how to limit each user separately and how to choose a limit for each request, check out the [rate limiting documentation](rate-limiting.md).
@@ -428,14 +443,16 @@ To learn more, including how to limit each user separately and how to choose a l
 <a name="cache-headers"></a>
 ## Cache headers
 
-Some pages look the same to every visitor, such as a pricing page. To let browsers and CDNs cache a route's responses, add `CacheHeaders` to the route or a group. Its methods are the `Cache-Control` directives: `public`, `private`, `no_cache`, `no_store`, `must_revalidate`, `immutable`, `max_age`, and `s_maxage`. With `etag`, a browser that already has a response's contents gets a `304 Not Modified` without the body:
+Some pages look the same to every visitor, such as a pricing page. To let browsers and CDNs cache a route's responses, add `CacheHeaders` to the route or a group. Its methods are the `Cache-Control` directives: `public`, `private`, `NoCache()`, `NoStore()`, `MustRevalidate()`, `immutable`, `MaxAge()`, and `SMaxAge()`. With `etag`, a browser that already has a response's contents gets a `304 Not Modified` without the body:
 
-```rust
-use laravel::http::middleware::CacheHeaders;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/middleware"
+)
 
-route
-    .get("/pricing", pages::pricing)
-    .middleware(CacheHeaders::new().public().max_age(5.minutes()).etag());
+route.Get("/pricing", pages.Pricing).
+    Use(middleware.CacheHeaders().Public().MaxAge(5 * time.Minute).Etag())
 ```
 
 `CacheHeaders` changes only successful responses to `GET` and `HEAD` requests, so error pages are never cached.
@@ -446,15 +463,14 @@ route
 <a name="tower-layers"></a>
 ## Tower layers
 
-Laravel is built on Go's standard net/http package, so any Tower layer may be a middleware. Add the layer's crate to your `Cargo.toml`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
+Laravel is built on Go's standard net/http package, so any Tower layer may be a middleware. Add the layer's package to your `go.mod`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
 
-```rust
-use laravel::http::layer;
-use tower_http::compression::CompressionLayer;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/middleware"
 
-.with_middleware(|middleware, _| {
-    middleware.append(layer(CompressionLayer::new()));
+app.WithMiddleware(func(m *middleware.Manager, _ *config.Config) {
+    m.Append(middleware.Compression())
 })
 ```
 
-To remove a layer you added this way, name the layer's type, as in `middleware.remove::<CompressionLayer>()`.
+To remove a layer you added this way, name the layer's type, as in `middleware.Remove(middleware.Compression)`.

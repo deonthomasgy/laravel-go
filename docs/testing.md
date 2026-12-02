@@ -1,4 +1,4 @@
-> **Laravel Go status:** The core behavior described here is available in the current release. Reference examples are preserved exactly from the Laravel documentation as requested.
+> **Laravel Go status:** The core behavior described here is available in the current release. All examples use Go APIs for the Laravel Go project.
 
 # Testing
 
@@ -42,144 +42,144 @@
 
 Laravel is built with testing in mind. You can send HTTP requests directly through your application's full middleware, routing, and handler stack without binding a network port, then assert on the resulting responses in a few lines of code:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn the_application_returns_a_successful_response(app: Application) {
-    app.get("/").await.assert_ok();
+func TestReturnsSuccessfulResponse(t *testing.T) {
+    app := testing.New(t)
+    app.Get("/").AssertOK()
 }
 ```
 
-In this test, `app.get("/")` dispatches a `GET` request through your full middleware, routing, and error-handling pipeline, and `assert_ok()` verifies a `200` status code. Writing feature tests like this exercises your routes, middleware, and handlers together as real browser requests hit them.
+In this test, `app.get("/")` dispatches a `GET` request through your full middleware, routing, and error-handling pipeline, and `AssertOK()` verifies a `200` status code. Writing feature tests like this exercises your routes, middleware, and handlers together as real browser requests hit them.
 
-`laravel::testing::prelude` imports everything from the [prelude](prelude.md) along with the test client traits on `Application` and the `json!` macro for building JSON payloads and assertions.
+`github.com/deonthomasgy/laravel-go/framework/testing` imports everything from the [prelude](prelude.md) along with the test client traits on `Application` and the `json!` macro for building JSON payloads and assertions.
 
 <a name="unit-and-application-tests"></a>
 ## Writing tests
 
-Place integration tests in the `tests/` directory and annotate each test function with `#[laravel::test]`. A test's parameters declare what it needs, so a test with no parameters runs as a lightweight unit test without booting an application:
+Place integration tests in the `tests/` directory and annotate each test function with `func TestFeature(t *testing.T)`. A test's parameters declare what it needs, so a test with no parameters runs as a lightweight unit test without booting an application:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-fn titles_become_slugs() {
-    assert_eq!("Laravel Is Here!".slug(), "laravel-is-here");
+func TestTitlesBecomeSlugs(t *testing.T) {
+    assert.Equal(t, "laravel-is-here", str.Slug("Laravel Is Here!"))
 }
 ```
 
-For general value assertions, use Go's built-in `assert!`, `assert_eq!`, and `assert_ne!` macros:
+For general value assertions, use Go's built-in `assert!`, `assert.Equal`, and `assert.NotEqual` macros:
 
-```rust
-assert!(user.is_admin);
-assert!(!user.is_suspended);
-assert_eq!(invoice.total, 12_000);
-assert_ne!(user.email, "other@example.com");
+```go
+assert.True(t, user.IsAdmin)
+assert.False(t, user.IsSuspended)
+assert.Equal(t, 12000, invoice.Total)
+assert.NotEqual(t, "other@example.com", user.Email)
 ```
 
-An `Application` argument gives the test a fresh application of its own, which [Configuring your tests](#configuring-your-tests) describes. The whole test runs inside the application, so you may call functions such as `crypt::encrypt_string` or `laravel::config()` directly. Name the argument `_app` when you only need those functions:
+An `Application` argument gives the test a fresh application of its own, which [Configuring your tests](#configuring-your-tests) describes. The whole test runs inside the application, so you may call functions such as `crypt.EncryptString` or `config.Get` directly. Name the argument `app` when you only need those functions:
 
-```rust
-use laravel::crypt;
-use laravel::testing::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/crypt"
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+)
 
-#[laravel::test]
-fn secrets_can_be_decrypted(_app: Application) -> laravel::Result<()> {
-    let payload = crypt::encrypt_string("secret")?;
+func TestSecretsCanBeDecrypted(t *testing.T) {
+    app := testing.New(t)
+    payload, _ := crypt.EncryptString("secret")
 
-    assert_eq!(crypt::decrypt_string(&payload)?, "secret");
-
-    Ok(())
+    decrypted, _ := crypt.DecryptString(payload)
+    assert.Equal(t, "secret", decrypted)
 }
 ```
 
-A test may be `async` and return a `Result` so you can use `?`. Each test runs with isolated services, clock, and memoized values so concurrent tests never interfere.
+A test may be `asynchronous` and return a `(value, error)` so you can use `?`. Each test runs with isolated services, clock, and memoized values so concurrent tests never interfere.
 
 <a name="running-tests"></a>
 ### Running tests
 
-Run your tests with Go tooling. To run only some of them, pass part of their names:
+Run your tests with Go. To run only some of them, pass part of their names:
 
 ```shell
-cargo test
+go test ./...
 
-cargo test invitations
+go test ./... -run Invitations
 ```
 
-Go tooling runs your tests in parallel, and `cargo nextest run` works too. Each test runs with an isolated application and, when you enable [`refresh_database`](#refreshing-the-database), an isolated database, so tests never wait on each other.
+Go runs your tests in parallel, and `go test ./...` works too. Each test runs with an isolated application and, when you enable [`RefreshDatabase`](#refreshing-the-database), an isolated database, so tests never wait on each other.
 
 <a name="configuring-your-tests"></a>
 ## Configuring your tests
 
-Application tests call `app::testing::create`, defined in `src/testing.rs`. It builds your application with `for_testing`, which loads your `.env` file (with variables set in your shell taking precedence), sets `APP_ENV` to `testing`, and applies the test overrides listed in `src/testing.rs`:
+Application tests call `testing.New`, defined in `testing_test.go`. It builds your application with `ForTesting`, which loads your `.env` file (with variables set in your shell taking precedence), sets `APP_ENV` to `testing`, and applies the test overrides listed in `testing_test.go`:
 
-```rust
-use laravel::Application;
-use laravel::foundation::ApplicationBuilder;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "os"
+)
 
-pub fn create() -> Application {
-    configure().create()
+func Create() foundation.Application {
+    return Configure().Create()
 }
 
-pub fn configure() -> ApplicationBuilder {
-    crate::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("APP_ENV", "testing"),
-            ("APP_DEBUG", "true"),
-            ("BCRYPT_ROUNDS", "4"),
-            ("BROADCAST_CONNECTION", "discard"),
-            ("CACHE_STORE", "memory"),
-            ("FEATURE_STORE", "memory"),
-            ("INERTIA_SSR", "false"),
-            ("MAIL_MAILER", "log"),
-            ("OTEL_SDK_DISABLED", "true"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("SESSION_DRIVER", "memory"),
-            ("SMS_SENDER", "log"),
-            ("WORKFLOW_STORE", "memory"),
-        ])
-        .refresh_database()
+func Configure() foundation.ApplicationBuilder {
+    return app.Configure().
+        ForTesting(os.Getenv("PWD")).
+        WithEnvs(map[string]string{
+            "APP_ENV":               "testing",
+            "APP_DEBUG":             "true",
+            "BCRYPT_ROUNDS":         "4",
+            "BROADCAST_CONNECTION":  "discard",
+            "CACHE_STORE":           "memory",
+            "FEATURE_STORE":         "memory",
+            "INERTIA_SSR":           "false",
+            "MAIL_MAILER":           "log",
+            "OTEL_SDK_DISABLED":     "true",
+            "QUEUE_CONNECTION":      "sync",
+            "SESSION_DRIVER":        "memory",
+            "SMS_SENDER":           "log",
+            "WORKFLOW_STORE":        "memory",
+        }).
+        RefreshDatabase()
 }
 ```
 
-Any variable in `.env` that isn't overridden in `src/testing.rs`, such as `DATABASE_URL` or your application's own API keys, takes effect as usual. If a variable in `.env` is missing or empty, such as `APP_KEY` in CI without a `.env` file, `for_testing` fills in a fresh `APP_KEY` and the same fast, in-memory fallbacks above so tests still run.
+Any variable in `.env` that isn't overridden in `testing_test.go`, such as `DATABASE_URL` or your application's own API keys, takes effect as usual. If a variable in `.env` is missing or empty, such as `APP_KEY` in CI without a `.env` file, `ForTesting` fills in a fresh `APP_KEY` and the same fast, in-memory fallbacks above so tests still run.
 
-To change a variable for every test, add or edit an entry in `with_envs` inside `src/testing.rs`. To let a `.env` value take effect instead of an override above, such as testing against a Redis cache configured in `.env`, remove that line from `with_envs`.
+To change a variable for every test, add or edit an entry in `WithEnvs` inside `testing_test.go`. To let a `.env` value take effect instead of an override above, such as testing against a Redis cache configured in `.env`, remove that line from `WithEnvs`.
 
 In the `testing` environment, every job goes to the default queue connection, even one that names its own connection, so queued work runs during the test.
 
-You may also create a `.env.testing` file in your project root. When `.env.testing` exists, `for_testing` reads it instead of `.env`, and the overrides in `src/testing.rs` still apply on top of it.
+You may also create a `.env.testing` file in your project root. When `.env.testing` exists, `ForTesting` reads it instead of `.env`, and the overrides in `testing_test.go` still apply on top of it.
 
-To override a variable for only some tests, write a function that starts from `app::testing::configure()`, chains `with_env` or `with_envs`, and returns an `Application`, then name it in the test's attribute:
+To override a variable for only some tests, write a function that starts from `testing.Configure()`, chains `WithEnv` or `WithEnvs`, and returns an `Application`, then name it in the test's attribute:
 
-```rust
-use laravel::testing::prelude::*;
-
-fn app_in_euros() -> Application {
-    app::testing::configure().with_env("BILLING_CURRENCY", "eur").create()
+```go
+func appInEuros() foundation.Application {
+    return app.TestingConfigure().WithEnv("BILLING_CURRENCY", "eur").Create()
 }
 
-#[laravel::test(app = app_in_euros)]
-async fn prices_are_shown_in_euros(app: Application) {
-    app.get("/pricing").await.assert_see("€");
+func TestPricesAreShownInEuros(t *testing.T) {
+    app := testing.NewWith(t, appInEuros)
+    app.Get("/pricing").AssertSee("€")
 }
 ```
 
-A test that names a factory still runs inside its application when it takes no argument, so it may leave the argument out when it only calls functions such as `laravel::config()`.
+A test that names a factory still runs inside its application when it takes no argument, so it may leave the argument out when it only calls functions such as `config.Get`.
 
 <a name="making-requests"></a>
 ## Making requests
 
 Send HTTP requests in a test by calling `get`, `post`, `put`, `patch`, or `delete` on `app` and awaiting the request, which returns a `TestResponse` for chaining [assertions](#available-assertions):
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn posts_are_listed(app: Application) {
-    app.get("/posts").await.assert_ok().assert_see("Posts");
+func TestPostsAreListed(t *testing.T) {
+    app := testing.New(t)
+    app.Get("/posts").AssertOK().AssertSee("Posts")
 }
 ```
 
@@ -190,24 +190,23 @@ Requests target the host configured in `APP_URL` from `127.0.0.1`, and the test 
 
 Use `header` to attach custom headers to a test request:
 
-```rust
-app.get("/users")
-    .header("accept", "application/json")
-    .header("accept-language", "fr")
-    .await
-    .assert_ok();
+```go
+app.Get("/users").
+    WithHeader("accept", "application/json").
+    WithHeader("accept-language", "fr").
+    AssertOK()
 ```
 
 To authenticate an API request with a bearer token, call `token`, which sets the `Authorization` header:
 
-```rust
-app.get("/api/me").token("my-api-token").await.assert_ok();
+```go
+app.Get("/api/me").WithToken("my-api-token").AssertOK()
 ```
 
-To simulate a request arriving from a specific IP address, such as when testing [trusted proxies](middleware.md#trusting-proxies) or [rate limits](rate-limiting.md#testing), call `with_ip`:
+To simulate a request arriving from a specific IP address, such as when testing [trusted proxies](middleware.md#trusting-proxies) or [rate limits](rate-limiting.md#testing), call `WithIP`:
 
-```rust
-app.post("/login").with_ip([203, 0, 113, 7]).await.assert_redirect();
+```go
+app.Post("/login").WithIP("203.0.113.7").AssertRedirect()
 ```
 
 <a name="sending-input"></a>
@@ -215,197 +214,188 @@ app.post("/login").with_ip([203, 0, 113, 7]).await.assert_redirect();
 
 Use `form` to submit form fields to web and [Inertia](inertia.md) routes as a browser does (so validation failures redirect back with errors), or `json` to send a JSON payload to API endpoints with the `Accept: application/json` header:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn users_can_sign_up(app: Application) {
-    app.post("/sign-up")
-        .form([
-            ("name", "Taylor"),
-            ("email", "taylor@laravel.com"),
-            ("password", "secret123"),
-            ("password_confirmation", "secret123"),
-        ])
-        .await
-        .assert_redirect_to("/dashboard");
+func TestUsersCanSignUp(t *testing.T) {
+    app := testing.New(t)
+    app.Post("/sign-up").
+        WithForm(map[string]string{
+            "name":                  "Taylor",
+            "email":                 "taylor@laravel.com",
+            "password":              "secret123",
+            "password_confirmation": "secret123",
+        }).
+        AssertRedirectTo("/dashboard")
 
-    app.post("/api/users")
-        .json(json!({ "name": "Abigail", "email": "abigail@laravel.com" }))
-        .await
-        .assert_created();
+    app.Post("/api/users").
+        WithJSON(map[string]any{"name": "Abigail", "email": "abigail@laravel.com"}).
+        AssertCreated()
 }
 ```
 
 To send a raw request body verbatim, such as a signed webhook payload, use `body` together with `header` for the content type:
 
-```rust
-app.post("/webhooks/stripe")
-    .header("content-type", "application/json")
-    .body(r#"{"type": "invoice.paid"}"#)
-    .await
-    .assert_ok();
+```go
+app.Post("/webhooks/stripe").
+    WithHeader("content-type", "application/json").
+    WithBody(`{"type": "invoice.paid"}`).
+    AssertOK()
 ```
 
 <a name="uploading-files"></a>
 ### Uploading files
 
-To test file uploads, pass an [`Attachment`](http-client.md#attaching-files) to `attach`, which encodes the request as a multipart form alongside any `form` fields. `Attachment::from_path` reads a fixture file relative to your application's base path:
+To test file uploads, pass an [`Attachment`](http-client.md#attaching-files) to `attach`, which encodes the request as a multipart form alongside any `form` fields. `httpx.AttachmentFromPath` reads a fixture file relative to your application's base path:
 
-```rust
-use laravel::http::client::Attachment;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-app.post("/avatar")
-    .attach("avatar", Attachment::from_path("tests/fixtures/taylor.png"))
-    .form([("name", "Taylor")])
-    .await
-    .assert_ok();
+app.Post("/avatar").
+    Attach("avatar", httpx.AttachmentFromPath("tests/fixtures/taylor.png")).
+    WithForm(map[string]string{"name": "Taylor"}).
+    AssertOK()
 ```
 
-For files created inline during a test, use `Attachment::from_data(bytes, "taylor.png")`.
+For files created inline during a test, use `httpx.AttachmentFromData(bytes, "taylor.png")`.
 
-To test file size limits or image uploads without checking fixture files into your repository, use `Attachment::fake(name, kilobytes)` or `Attachment::fake_image(name, width, height)` (which generates a valid PNG):
+To test file size limits or image uploads without checking fixture files into your repository, use `httpx.FakeAttachment(name, kilobytes)` or `httpx.FakeImage(name, width, height)` (which generates a valid PNG):
 
-```rust
-app.post("/avatar")
-    .attach("avatar", Attachment::fake_image("taylor.png", 640, 480))
-    .await
-    .assert_ok();
+```go
+app.Post("/avatar").
+    Attach("avatar", httpx.FakeImage("taylor.png", 640, 480)).
+    AssertOK()
 
-app.post("/documents")
-    .attach("document", Attachment::fake("report.pdf", 6_000))
-    .await
-    .assert_invalid(&["document"]);
+app.Post("/documents").
+    Attach("document", httpx.FakeAttachment("report.pdf", 6000)).
+    AssertInvalid([]string{"document"})
 ```
 
-Because `Attachment::fake` fills the file with zero bytes, validation rules that inspect file contents (such as `image` or `mimes`) will reject it.
+Because `FakeAttachment` fills the file with zero bytes, validation rules that inspect file contents (such as `image` or `mimes`) will reject it.
 
 <a name="cookies-and-sessions"></a>
 ### Cookies and sessions
 
-Each test request starts with an empty cookie jar. To carry cookies (including the session cookie) from one response into a subsequent request, pass the first response to `with_cookies_from`:
+Each test request starts with an empty cookie jar. To carry cookies (including the session cookie) from one response into a subsequent request, pass the first response to `WithCookiesFrom`:
 
-```rust
-let first = app.post("/settings/theme").form([("theme", "dark")]).await;
+```go
+first := app.Post("/settings/theme").WithForm(map[string]string{"theme": "dark"})
 
-app.get("/settings")
-    .with_cookies_from(&first)
-    .await
-    .assert_see("Dark theme");
+app.Get("/settings").
+    WithCookiesFrom(first).
+    AssertSee("Dark theme")
 ```
 
-Use `with_session` to seed session data before a request runs, and `assert_session_has` or `assert_session_missing` to verify what the handler stored or flashed:
+Use `WithSession` to seed session data before a request runs, and `AssertSessionHas` or `AssertSessionMissing` to verify what the handler stored or flashed:
 
-```rust
-app.post("/checkout")
-    .with_session(json!({ "coupon": "WELCOME10" }))
-    .await
-    .assert_redirect_to("/orders")
-    .assert_session_has("status", "Order placed!")
-    .assert_session_missing("coupon");
+```go
+app.Post("/checkout").
+    WithSession(map[string]any{"coupon": "WELCOME10"}).
+    AssertRedirectTo("/orders").
+    AssertSessionHas("status", "Order placed!").
+    AssertSessionMissing("coupon")
 ```
 
-Session keys support dot notation such as `settings.theme`. Use `assert_session_present` to check only that a key exists, or `assert_session_where` to inspect a deserialized session value with a closure:
+Session keys support dot notation such as `settings.theme`. Use `AssertSessionPresent` to check only that a key exists, or `AssertSessionWhere` to inspect a deserialized session value with a closure:
 
-```rust
-app.post("/cart")
-    .form([("product", "7")])
-    .await
-    .assert_session_present("cart")
-    .assert_session_where("cart", |cart: Vec<u64>| cart.contains(&7));
+```go
+app.Post("/cart").
+    WithForm(map[string]string{"product": "7"}).
+    AssertSessionPresent("cart").
+    AssertSessionWhere("cart", func(cart []uint64) bool {
+        for _, id := range cart { if id == 7 { return true } }
+        return false
+    })
 ```
 
 Session helpers apply only to routes running the session middleware (such as routes in the `web` group).
 
-To send a cookie with a request, pass its plain-text value to `cookie(name, value)`. Laravel handles cookie encryption automatically so your handler receives the value whether or not [`EncryptCookies`](cookies.md) runs on that route. On the response, assert decrypted cookie values with `assert_cookie`, removed cookies with `assert_cookie_expired`, or presence with `assert_cookie_present` and `assert_cookie_missing`:
+To send a cookie with a request, pass its plain-text value to `cookie(name, value)`. Laravel handles cookie encryption automatically so your handler receives the value whether or not [`EncryptCookies`](cookies.md) runs on that route. On the response, assert decrypted cookie values with `AssertCookie`, removed cookies with `AssertCookieExpired`, or presence with `AssertCookiePresent` and `AssertCookieMissing`:
 
-```rust
-app.get("/").cookie("theme", "dark").await.assert_see("dark");
+```go
+app.Get("/").WithCookie("theme", "dark").AssertSee("dark")
 
-app.post("/theme")
-    .form([("theme", "dark")])
-    .await
-    .assert_cookie("theme", "dark");
+app.Post("/theme").
+    WithForm(map[string]string{"theme": "dark"}).
+    AssertCookie("theme", "dark")
 
-app.post("/tour/dismiss").await.assert_cookie_expired("tour");
+app.Post("/tour/dismiss").AssertCookieExpired("tour")
 ```
 
 <a name="acting-as-a-user"></a>
 ### Acting as a user
 
-To send a request as a logged-in user, use `acting_as`:
+To send a request as a logged-in user, use `ActingAs`:
 
-```rust
-use laravel::model::create;
-use laravel::testing::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-#[laravel::test]
-async fn users_see_their_dashboard(app: Application) -> laravel::Result<()> {
-    let user = create!(User {
-        name: "Taylor",
-        email: "taylor@laravel.com",
-        password: "password",
+func TestUsersSeeTheirDashboard(t *testing.T) error {
+    app := testing.New(t)
+    user, err := models.Create(models.User{
+        Name:     "Taylor",
+        Email:    "taylor@laravel.com",
+        Password: "password",
     })
-    .await?;
+    if err != nil { return err }
 
-    app.get("/dashboard").acting_as(&user).await.assert_ok();
+    app.Get("/dashboard").ActingAs(user).AssertOK()
 
-    Ok(())
+    return nil
 }
 ```
 
-To verify authentication state after a login, registration, or logout request, use `assert_authenticated`, `assert_authenticated_as(&user)`, or `assert_guest`:
+To verify authentication state after a login, registration, or logout request, use `AssertAuthenticated`, `AssertAuthenticatedAs(user)`, or `AssertGuest`:
 
-```rust
-app.post("/login")
-    .form([("email", "taylor@laravel.com"), ("password", "password")])
-    .await
-    .assert_redirect_to("/dashboard")
-    .assert_authenticated_as(&user);
+```go
+app.Post("/login").
+    WithForm(map[string]string{"email": "taylor@laravel.com", "password": "password"}).
+    AssertRedirectTo("/dashboard").
+    AssertAuthenticatedAs(user)
 
-app.post("/login")
-    .form([("email", "taylor@laravel.com"), ("password", "wrong")])
-    .await
-    .assert_guest();
+app.Post("/login").
+    WithForm(map[string]string{"email": "taylor@laravel.com", "password": "wrong"}).
+    AssertGuest()
 ```
 
 <a name="following-redirects"></a>
 ### Following redirects
 
-To test the page that a form redirects to, call `follow_redirects`:
+To test the page that a form redirects to, call `FollowRedirects`:
 
-```rust
-app.post("/posts")
-    .form([("title", "Hello")])
-    .follow_redirects()
-    .await
-    .assert_ok()
-    .assert_see("Post created!");
+```go
+app.Post("/posts").
+    WithForm(map[string]string{"title": "Hello"}).
+    FollowRedirects().
+    AssertOK().
+    AssertSee("Post created!")
 ```
 
-The test client follows each redirect with a `GET` and carries the cookies along, so the session and its flashed data reach the final page. It stops at a redirect to another site, such as a payment provider, and returns that redirect for you to check with `assert_redirect_to`.
+The test client follows each redirect with a `GET` and carries the cookies along, so the session and its flashed data reach the final page. It stops at a redirect to another site, such as a payment provider, and returns that redirect for you to check with `AssertRedirectTo`.
 
 <a name="redirecting-back"></a>
 ### Redirecting back
 
-A form that fails validation redirects back to the previous page carrying the validation errors and flashed input. Tell the test client which page the request originated from using `from`, then verify the redirect with `assert_redirect_back_with_errors`:
+A form that fails validation redirects back to the previous page carrying the validation errors and flashed input. Tell the test client which page the request originated from using `from`, then verify the redirect with `AssertRedirectBackWithErrors`:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn sign_ups_need_a_valid_email(app: Application) {
-    app.post("/sign-up")
-        .from("/sign-up")
-        .form([("name", "Taylor"), ("email", "taylor"), ("password", "secret123")])
-        .await
-        .assert_redirect_back_with_errors(&["email"])
-        .assert_session_has_input("email", "taylor")
-        .assert_session_missing_input("password");
+func TestSignUpsNeedAValidEmail(t *testing.T) {
+    app := testing.New(t)
+    app.Post("/sign-up").
+        From("/sign-up").
+        WithForm(map[string]string{"name": "Taylor", "email": "taylor", "password": "secret123"}).
+        AssertRedirectBackWithErrors([]string{"email"}).
+        AssertSessionHasInput("email", "taylor").
+        AssertSessionMissingInput("password")
 }
 ```
 
-`from` sets the request's `Referer` header. `assert_redirect_back` checks only the redirect, and `assert_redirect_back_without_errors` checks that the session has no validation errors too. `assert_session_has_input` checks the old input that the next page reads with `request.old`, and password fields are never flashed.
+`from` sets the request's `Referer` header. `AssertRedirectBack` checks only the redirect, and `AssertRedirectBackWithoutErrors` checks that the session has no validation errors too. `AssertSessionHasInput` checks the old input that the next page reads with `request.old`, and password fields are never flashed.
 
 <a name="available-assertions"></a>
 ## Available assertions
@@ -415,144 +405,136 @@ Every assertion on `TestResponse` borrows and returns the response so you can ch
 <a name="status-assertions"></a>
 ### Status assertions
 
-Use `assert_status` with a status code number or `StatusCode`, or call one of the named helpers for common HTTP statuses:
+Use `AssertStatus` with a status code number or `StatusCode`, or call one of the named helpers for common HTTP statuses:
 
-```rust
-app.get("/posts").await.assert_ok();
-app.post("/api/posts").json(json!({ "title": "Hello" })).await.assert_created();
-app.delete("/api/posts/1").await.assert_no_content();
-app.get("/missing").await.assert_not_found();
-app.get("/custom").await.assert_status(418);
+```go
+app.Get("/posts").AssertOK()
+app.Post("/api/posts").WithJSON(map[string]any{"title": "Hello"}).AssertCreated()
+app.Delete("/api/posts/1").AssertNoContent()
+app.Get("/missing").AssertNotFound()
+app.Get("/custom").AssertStatus(418)
 ```
 
 | Method | Asserts |
 | --- | --- |
-| `assert_status(code)` | The exact status code, as a number or `StatusCode` |
-| `assert_ok()`, `assert_created()`, `assert_accepted()`, `assert_no_content()` | A `200`, `201`, `202`, or `204` with an empty body |
-| `assert_successful()`, `assert_client_error()`, `assert_server_error()` | Any `2xx`, `4xx`, or `5xx` status |
-| `assert_bad_request()`, `assert_unauthorized()`, `assert_forbidden()`, `assert_not_found()` | A `400`, `401`, `403`, or `404` |
-| `assert_unprocessable()`, `assert_too_many_requests()`, `assert_internal_server_error()` | A `422`, `429`, or `500` |
+| `AssertStatus(code)` | The exact status code, as a number or `StatusCode` |
+| `AssertOK()`, `AssertCreated()`, `AssertAccepted()`, `AssertNoContent()` | A `200`, `201`, `202`, or `204` with an empty body |
+| `AssertSuccessful()`, `AssertClientError()`, `AssertServerError()` | Any `2xx`, `4xx`, or `5xx` status |
+| `AssertBadRequest()`, `AssertUnauthorized()`, `AssertForbidden()`, `AssertNotFound()` | A `400`, `401`, `403`, or `404` |
+| `AssertUnprocessable()`, `AssertTooManyRequests()`, `AssertInternalServerError()` | A `422`, `429`, or `500` |
 
 <a name="redirect-assertions"></a>
 ### Redirect assertions
 
 Verify redirect responses and their target URLs or routes:
 
-```rust
-app.post("/posts")
-    .form([("title", "Hello")])
-    .await
-    .assert_redirect_to(route!(posts::index)?);
+```go
+app.Post("/posts").
+    WithForm(map[string]string{"title": "Hello"}).
+    AssertRedirectTo(routing.Route("posts.index"))
 
-app.post("/orders")
-    .form([("plan", "pro")])
-    .await
-    .assert_redirect_to(route!(orders::show, &order)?);
+app.Post("/orders").
+    WithForm(map[string]string{"plan": "pro"}).
+    AssertRedirectTo(routing.Route("orders.show", order))
 
-app.post("/invitations")
-    .form([("email", "abigail@laravel.com")])
-    .await
-    .assert_redirect_to_signed_route(invitations::accept, &invitation);
+app.Post("/invitations").
+    WithForm(map[string]string{"email": "abigail@laravel.com"}).
+    AssertRedirectToSignedRoute("invitations.accept", invitation)
 ```
 
 | Method | Asserts |
 | --- | --- |
-| `assert_redirect()`, `assert_found()`, `assert_moved_permanently()` | Any redirect, a `302`, or a `301` |
-| `assert_redirect_to(path)`, `assert_redirect_contains(text)` | A redirect to the path or URL, or to a URL containing the text |
-| `assert_redirect_to_route(handler, params)` | A redirect to the route of a handler |
-| `assert_redirect_to_signed_route(handler, params)` | A redirect to a valid [signed URL](urls.md#signed-urls) for the route |
-| `assert_redirect_back()`, `assert_redirect_back_with_errors(&[..])`, `assert_redirect_back_without_errors()` | A redirect back to the page the request came [from](#redirecting-back) |
+| `AssertRedirect()`, `AssertFound()`, `AssertMovedPermanently()` | Any redirect, a `302`, or a `301` |
+| `AssertRedirectTo(path)`, `AssertRedirectContains(text)` | A redirect to the path or URL, or to a URL containing the text |
+| `AssertRedirectToRoute(handler, params)` | A redirect to the route of a handler |
+| `AssertRedirectToSignedRoute(handler, params)` | A redirect to a valid [signed URL](urls.md#signed-urls) for the route |
+| `AssertRedirectBack()`, `AssertRedirectBackWithErrors([]string{value})`, `AssertRedirectBackWithoutErrors()` | A redirect back to the page the request came [from](#redirecting-back) |
 
 <a name="header-and-download-assertions"></a>
 ### Header and download assertions
 
 Check response headers or verify that a response initiates a file download:
 
-```rust
-app.get("/api/posts")
-    .await
-    .assert_header("x-request-id", "req_123")
-    .assert_header_contains("cache-control", "no-store")
-    .assert_header_present("etag")
-    .assert_header_missing("x-powered-by");
+```go
+app.Get("/api/posts").
+    AssertHeader("x-request-id", "req_123").
+    AssertHeaderContains("cache-control", "no-store").
+    AssertHeaderPresent("etag").
+    AssertHeaderMissing("x-powered-by")
 
-app.get("/invoices/1/download")
-    .await
-    .assert_ok()
-    .assert_download("invoice-1.pdf");
+app.Get("/invoices/1/download").
+    AssertOK().
+    AssertDownload("invoice-1.pdf")
 ```
 
 | Method | Asserts |
 | --- | --- |
-| `assert_header(name, value)`, `assert_header_contains(name, text)` | A header's exact value, or a substring of it |
-| `assert_header_present(name)`, `assert_header_missing(name)` | That a header is present, or absent |
-| `assert_download(name)` | That the response downloads a file with the given filename |
+| `AssertHeader(name, value)`, `AssertHeaderContains(name, text)` | A header's exact value, or a substring of it |
+| `AssertHeaderPresent(name)`, `AssertHeaderMissing(name)` | That a header is present, or absent |
+| `AssertDownload(name)` | That the response downloads a file with the given filename |
 
 <a name="content-assertions"></a>
 ### Content assertions
 
 Assert on the text or raw HTML rendered in a response body:
 
-```rust
-app.get("/posts")
-    .await
-    .assert_ok()
-    .assert_see("Taylor's Post")
-    .assert_dont_see("Draft Post")
-    .assert_see_in_order(&["First Post", "Second Post"])
-    .assert_see_html("<h1>Posts</h1>");
+```go
+app.Get("/posts").
+    AssertOK().
+    AssertSee("Taylor's Post").
+    AssertDontSee("Draft Post").
+    AssertSeeInOrder([]string{"First Post", "Second Post"}).
+    AssertSeeHTML("<h1>Posts</h1>")
 ```
 
 | Method | Asserts |
 | --- | --- |
-| `assert_see(text)`, `assert_dont_see(text)` | That the body contains the text (or doesn't), matching both plain and HTML-escaped text |
-| `assert_see_in_order(&[..])` | That the body contains each string in sequence |
-| `assert_see_html(markup)`, `assert_dont_see_html(markup)` | That the body contains the raw HTML markup verbatim (or doesn't) |
+| `AssertSee(text)`, `AssertDontSee(text)` | That the body contains the text (or doesn't), matching both plain and HTML-escaped text |
+| `AssertSeeInOrder([]string{value})` | That the body contains each string in sequence |
+| `AssertSeeHTML(markup)`, `AssertDontSeeHTML(markup)` | That the body contains the raw HTML markup verbatim (or doesn't) |
 
 <a name="validation-assertions"></a>
 ### Validation assertions
 
 Check which fields failed or passed validation. These assertions work for both JSON `422` responses and session-flashed web errors:
 
-```rust
-app.post("/sign-up")
-    .form([("name", "Taylor"), ("email", "not-an-email")])
-    .await
-    .assert_invalid(&["email", "password"])
-    .assert_valid(&["name"])
-    .assert_invalid_messages(&[("email", "valid email")]);
+```go
+app.Post("/sign-up").
+    WithForm(map[string]string{"name": "Taylor", "email": "not-an-email"}).
+    AssertInvalid([]string{"email", "password"}).
+    AssertValid([]string{"name"}).
+    AssertInvalidMessages(map[string]string{"email": "valid email"})
 
-app.post("/settings/password")
-    .form([("password", "short")])
-    .await
-    .assert_invalid_in("password", &["password"]);
+app.Post("/settings/password").
+    WithForm(map[string]string{"password": "short"}).
+    AssertInvalidIn("password", []string{"password"})
 ```
 
 | Method | Asserts |
 | --- | --- |
-| `assert_invalid(&[..])`, `assert_valid(&[..])` | That the listed fields have validation errors, or have none |
-| `assert_invalid_messages(&[(field, text)])` | That each field has an error message containing the given text |
-| `assert_invalid_in(form, &[..])` | That the listed fields have errors in a [named form](validation.md#pages-with-several-forms) |
+| `AssertInvalid([]string{value})`, `AssertValid([]string{value})` | That the listed fields have validation errors, or have none |
+| `AssertInvalidMessages(map[string]string{value})` | That each field has an error message containing the given text |
+| `AssertInvalidIn(form, []string{value})` | That the listed fields have errors in a [named form](validation.md#pages-with-several-forms) |
 
 <a name="inspecting-responses-directly"></a>
 ### Inspecting responses directly
 
 For custom assertions beyond these helpers, inspect the response directly with `status()`, `header(name)`, `cookie(name)`, `text()`, and `json()`. Because each assertion borrows the response, bind it to a variable if you also want to reuse its cookies or print its body while debugging:
 
-```rust
-let response = app.get("/posts").await;
+```go
+response := app.Get("/posts")
 
-response.assert_ok().assert_see("Posts");
+response.AssertOK().AssertSee("Posts")
 
-println!("{}", response.text());
+fmt.Println(response.Text())
 ```
 
-Go tooling suppresses output from passing tests unless you pass `-- --nocapture` to `cargo test`.
+Go suppresses output from passing tests unless you pass `-- --nocapture` to `go test ./...`.
 
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs
 
-`assert_json` performs a partial match starting from the root of the response JSON. Mirror the structure down to the fields you care about, and Laravel ignores any extra keys on objects (such as `id`, `email`, or `meta`) as well as extra trailing items in arrays. Array elements are compared in order starting from index `0`.
+`AssertJSON` performs a partial match starting from the root of the response JSON. Mirror the structure down to the fields you care about, and Laravel ignores any extra keys on objects (such as `id`, `email`, or `meta`) as well as extra trailing items in arrays. Array elements are compared in order starting from index `0`.
 
 For example, if `/api/users` returns:
 
@@ -568,120 +550,122 @@ For example, if `/api/users` returns:
 
 You only need to specify the keys you want to verify:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn users_are_listed(app: Application) {
-    app.get("/api/users")
-        .await
-        .assert_ok()
-        .assert_json(json!({
-            "data": [
-                { "name": "Taylor" },
-                { "name": "Abigail" },
-            ],
-        }));
+func TestUsersAreListed(t *testing.T) {
+    app := testing.New(t)
+    app.Get("/api/users").
+        AssertOK().
+        AssertJSON(map[string]any{
+            "data": []any{
+                map[string]any{"name": "Taylor"},
+                map[string]any{"name": "Abigail"},
+            },
+        })
 }
 ```
 
 When the assertion fails, the failure message points directly to the first mismatched path, such as `data.1.name`.
 
-To assert a single value using dot notation, call `assert_json_path`; to check an array's length, use `assert_json_count` or `assert_json_count_at`:
+To assert a single value using dot notation, call `AssertJSONPath`; to check an array's length, use `AssertJSONCount` or `AssertJSONCountAt`:
 
-```rust
-app.get("/api/users")
-    .await
-    .assert_json_path("data.0.name", "Taylor")
-    .assert_json_count_at("data", 2);
+```go
+app.Get("/api/users").
+    AssertJSONPath("data.0.name", "Taylor").
+    AssertJSONCountAt("data", 2)
 ```
 
-To inspect a deserialized value with custom logic, pass a typed closure to `assert_json_path_where`, or verify that a key is absent with `assert_json_missing_path`:
+To inspect a deserialized value with custom logic, pass a typed closure to `AssertJSONPathWhere`, or verify that a key is absent with `AssertJSONMissingPath`:
 
-```rust
-app.get("/api/users")
-    .await
-    .assert_json_path_where("meta.total", |total: u64| total >= 2)
-    .assert_json_missing_path("data.0.password");
+```go
+app.Get("/api/users").
+    AssertJSONPathWhere("meta.total", func(total int64) bool { return total >= 2 }).
+    AssertJSONMissingPath("data.0.password")
 ```
 
-When you want to match the entire JSON payload with no extra keys or elements, use `assert_exact_json`, or `assert_similar_json` to ignore array ordering.
+When you want to match the entire JSON payload with no extra keys or elements, use `AssertExactJSON`, or `AssertSimilarJSON` to ignore array ordering.
 
-Whereas `assert_json` matches from the root of the response, `assert_json_fragment` verifies that a JSON object appears anywhere in the payload (such as one item inside an array), and `assert_json_missing` verifies that it does not appear anywhere:
+Whereas `AssertJSON` matches from the root of the response, `AssertJSONFragment` verifies that a JSON object appears anywhere in the payload (such as one item inside an array), and `AssertJSONMissing` verifies that it does not appear anywhere:
 
-```rust
-app.get("/api/users")
-    .await
-    .assert_json_fragment(json!({ "name": "Taylor", "role": "admin" }))
-    .assert_json_missing(json!({ "name": "Jess" }));
+```go
+app.Get("/api/users").
+    AssertJSONFragment(map[string]any{"name": "Taylor", "role": "admin"}).
+    AssertJSONMissing(map[string]any{"name": "Jess"})
 ```
 
-To verify the keys and nesting of a JSON payload without pinning down exact values, use `assert_json_structure`. Arrays list required keys, objects map keys to nested structures, and `"*"` validates every item in an array:
+To verify the keys and nesting of a JSON payload without pinning down exact values, use `AssertJSONStructure`. Arrays list required keys, objects map keys to nested structures, and `"*"` validates every item in an array:
 
-```rust
-app.get("/api/users")
-    .await
-    .assert_json_structure(json!({
-        "data": { "*": ["id", "name", { "team": ["id", "name"] }] },
-        "meta": ["total"],
-    }));
+```go
+app.Get("/api/users").
+    AssertJSONStructure(map[string]any{
+        "data": map[string]any{"*": []string{"id", "name", "team"}},
+        "meta": []string{"total"},
+    })
 ```
 
-Use `assert_exact_json_structure` if unexpected extra keys should also fail the test.
+Use `AssertExactJSONStructure` if unexpected extra keys should also fail the test.
 
 <a name="fluent-json-assertions"></a>
 ### Fluent JSON assertions
 
-API responses can accidentally start exposing unintended fields, such as a sensitive attribute added to a model. `assert_json_matches` passes a fluent assertion builder to your closure and fails if any key in the response is left unchecked unless you explicitly opt out with `etc()`:
+API responses can accidentally start exposing unintended fields, such as a sensitive attribute added to a model. `AssertJSONMatches` passes a fluent assertion builder to your closure and fails if any key in the response is left unchecked unless you explicitly opt out with `etc()`:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn users_are_shown_without_their_password(app: Application) {
-    app.get("/api/users/1").await.assert_json_matches(|json| {
-        json.equals("id", 1)
-            .equals("name", "Taylor")
-            .missing("password")
-            .scope("team", |team| team.has("id").etc())
-    });
+func TestUsersShownWithoutPassword(t *testing.T) {
+    app := testing.New(t)
+    app.Get("/api/users/1").AssertJSONMatches(func(json *testing.AssertableJSON) {
+        json.Equals("id", 1).
+            Equals("name", "Taylor").
+            Missing("password").
+            Scope("team", func(team *testing.AssertableJSON) {
+                team.Has("id").Etc()
+            })
+    })
 }
 ```
 
 Use `scope` to zoom into a nested object or array (paths inside the closure are relative to that path), `first` to inspect an array's first element, `each` to assert on every element, and `etc()` to allow remaining unchecked keys:
 
-```rust
-app.get("/api/users").await.assert_json_matches(|json| {
-    json.has_count("data", 2)
-        .first("data", |user| user.equals("name", "Taylor").etc())
-        .each("data", |user| user.satisfies("id", |id: u64| id > 0).missing("password").etc())
-        .etc()
-});
+```go
+app.Get("/api/users").AssertJSONMatches(func(json *testing.AssertableJSON) {
+    json.HasCount("data", 2).
+        First("data", func(user *testing.AssertableJSON) {
+            user.Equals("name", "Taylor").Etc()
+        }).
+        Each("data", func(user *testing.AssertableJSON) {
+            user.Satisfies("id", func(id int64) bool { return id > 0 }).
+                Missing("password").
+                Etc()
+        }).
+        Etc()
+})
 ```
 
 | Method | Asserts |
 | --- | --- |
-| `has(path)`, `has_any(&[..])`, `missing(path)` | That a path has a value, that one of the paths does, or that it has none |
+| `has(path)`, `HasAny([]string{"value"})`, `missing(path)` | That a path has a value, that one of the paths does, or that it has none |
 | `equals(path, value)` | The value at a path |
 | `satisfies(path, check)` | That the value at a path passes your check, read as the closure's argument type |
 | `contains(path, item)` | That a list item or object value equals `item` in full |
-| `has_count(path, n)`, `has_count_in(path, range)` | How many items a list or object has |
+| `HasCount(path, n)`, `HasCountIn(path, min, max)` | How many items a list or object has |
 | `scope(path, ..)`, `first(path, ..)`, `each(path, ..)` | The value at a path, a list's first item, or each item, in a closure |
 | `etc()` | Nothing: it allows the keys the closure doesn't assert on |
 
 <a name="testing-inertia-pages"></a>
 ## Testing Inertia pages
 
-To test an [Inertia](inertia.md) page, call `assert_inertia`, then assert on the page's component and props:
+To test an [Inertia](inertia.md) page, call `AssertInertia`, then assert on the page's component and props:
 
-```rust
-app.get("/users/1")
-    .await
-    .assert_inertia()
-    .component("Users/Show")
-    .has("user")
-    .equals("user.name", "Taylor")
-    .missing("user.password");
+```go
+app.Get("/users/1").
+    AssertInertia().
+    Component("Users/Show").
+    Has("user").
+    Equals("user.name", "Taylor").
+    Missing("user.password")
 ```
 
 For the full list of Inertia page assertions and partial reload testing, check out [testing pages](inertia.md#testing-pages) in the Inertia guide.
@@ -691,35 +675,36 @@ For the full list of Inertia page assertions and partial reload testing, check o
 
 A response that rendered a [view](views.md) records the view's name and the template data passed to it:
 
-```rust
-use laravel::model::create;
-use laravel::testing::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-#[laravel::test]
-async fn the_user_list_shows_each_user(app: Application) -> laravel::Result<()> {
-    create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+func TestUserListShowsEachUser(t *testing.T) error {
+    app := testing.New(t)
+    _, err := models.Create(models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: "password"})
+    if err != nil { return err }
 
-    app.get("/users")
-        .await
-        .assert_view_is("users.index")
-        .assert_view_has("users.0.name", "Taylor");
+    app.Get("/users").
+        AssertViewIs("users.index").
+        AssertViewHas("users.0.name", "Taylor")
 
-    Ok(())
+    return nil
 }
 ```
 
 <a name="testing-head-metadata"></a>
 ## Testing head metadata
 
-`assert_head` reads a response's [head metadata](head.md), whether it's an HTML page or an Inertia page:
+`AssertHead` reads a response's [head metadata](head.md), whether it's an HTML page or an Inertia page:
 
-```rust
-app.get("/posts/1")
-    .await
-    .assert_head()
-    .title("Hello World · Laravel")
-    .meta("og:title", "Hello World · Laravel")
-    .missing("robots");
+```go
+app.Get("/posts/1").
+    AssertHead().
+    Title("Hello World · Laravel").
+    Meta("og:title", "Hello World · Laravel").
+    Missing("robots")
 ```
 
 For the full list of `<head>` assertions, check out [testing the head](head.md#testing-the-head) in the head metadata guide.
@@ -727,17 +712,18 @@ For the full list of `<head>` assertions, check out [testing the head](head.md#t
 <a name="testing-errors"></a>
 ## Testing errors
 
-A response rendered for an [error](errors.md) retains the original error, so you can assert against the error type directly instead of matching HTML output. For example, suppose your checkout handler fails with a custom `PaymentFailed` error. `assert_error` checks the error type, and `assert_error_where` inspects its fields as well:
+A response rendered for an [error](errors.md) retains the original error, so you can assert against the error type directly instead of matching HTML output. For example, suppose your checkout handler fails with a custom `PaymentFailed` error. `AssertError` checks the error type, and `AssertErrorWhere` inspects its fields as well:
 
-```rust
-app.post("/checkout").await.assert_payment_required().assert_error::<PaymentFailed>();
+```go
+app.Post("/checkout").AssertPaymentRequired().AssertError((*PaymentFailed)(nil))
 
-app.post("/checkout")
-    .await
-    .assert_error_where(|error: &PaymentFailed| error.reason == "insufficient funds");
+app.Post("/checkout").
+    AssertErrorWhere(func(err *PaymentFailed) bool {
+        return err.Reason == "insufficient funds"
+    })
 ```
 
-`assert_reported::<E>()` verifies that an error of type `E` was [reported](errors.md#failures-and-expected-outcomes) (either because it failed the request or because it was passed to [`laravel::report`](errors.md#reporting-and-carrying-on)). Use `assert_not_reported::<E>()` to verify that no error of type `E` was reported, and `assert_nothing_reported()` to assert that no errors were reported at all.
+`AssertReported(err)` verifies that an error of type `E` was [reported](errors.md#failures-and-expected-outcomes) (either because it failed the request or because it was passed to [`foundation.Report`](errors.md#reporting-and-carrying-on)). Use `AssertNotReported(err)` to verify that no error of type `E` was reported, and `AssertNothingReported()` to assert that no errors were reported at all.
 
 <a name="testing-the-database"></a>
 ## Testing the database
@@ -747,16 +733,14 @@ Tests that create users or place orders need a migrated database isolated from o
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
 
-To give each test a clean database built from your [migrations](migrations.md), call `refresh_database` in `src/testing.rs` (new applications include it by default). It reads `DATABASE_URL` from your `.env` or `.env.testing` file, or you may point it at a separate test database in `src/testing.rs`:
+To give each test a clean database built from your [migrations](migrations.md), call `RefreshDatabase` in `testing_test.go` (new applications include it by default). It reads `DATABASE_URL` from your `.env` or `.env.testing` file, or you may point it at a separate test database in `testing_test.go`:
 
-```rust
-use laravel::foundation::ApplicationBuilder;
-
-pub fn configure() -> ApplicationBuilder {
-    crate::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
-        .refresh_database()
+```go
+func Configure() foundation.ApplicationBuilder {
+    return app.Configure().
+        ForTesting(os.Getenv("PWD")).
+        WithEnv("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test").
+        RefreshDatabase()
 }
 ```
 
@@ -765,7 +749,7 @@ Each test borrows a numbered copy of that database, such as `laravel_test_1`, th
 The copies stay between test runs, so your tests don't wait for the migrations every time. When you change your application's code, including a migration or a schema file, Laravel rebuilds the copies. Changing only your tests doesn't. To rebuild the copies anyway, such as after editing a file that a migration reads, touch a source file before you run your tests:
 
 ```shell
-touch src/app.rs && cargo test
+touch src/app.go && go test ./...
 ```
 
 Each test runs in a transaction that's never committed, so its changes disappear when the test ends. Keep these differences in mind:
@@ -776,47 +760,48 @@ Each test runs in a transaction that's never committed, so its changes disappear
 
 If your application has hundreds of migrations, rebuilding the copies can take a while. To build them faster, [squash your migrations](migrations.md#squashing-migrations) into a schema file. Laravel loads the file into each copy, then runs only the migrations you've added since.
 
-To give a test the rows it needs, create them with [`create!`](models.md#creating-models) (as in [Acting as a user](#acting-as-a-user)) or with [model factories](factories.md).
+To give a test the rows it needs, create them with [`Create`](models.md#creating-models) (as in [Acting as a user](#acting-as-a-user)) or with [model factories](factories.md).
 
 <a name="seeding-the-database"></a>
 ### Seeding the database
 
 If a test only needs one or two records, prefer [model factories](factories.md) over a seeder so each test clearly shows the data it relies on:
 
-```rust
-let user = User::factory().create().await?;
+```go
+user, _ := factories.User().Create()
 
-let posts = Post::factory()
-    .for_(Post::user, &user)
-    .count(3)
-    .create()
-    .await?;
+posts, _ := factories.Post().
+    For(factories.PostUser, user).
+    Count(3).
+    Create()
 ```
 
 When a test needs a larger set of fixture data, call `seed` with one of your [seeders](seeding.md). It runs in the test's transaction, so its rows disappear when the test ends:
 
-```rust
-use app::seeders;
-use laravel::testing::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+    "github.com/deonthomasgy/laravel-go/database/seeders"
+)
 
-#[laravel::test]
-async fn the_archive_lists_every_post(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::posts).await;
+func TestArchiveListsEveryPost(t *testing.T) error {
+    app := testing.New(t)
+    app.Seed(seeders.Posts)
 
-    app.get("/archive").await.assert_ok().assert_see("Archive");
+    app.Get("/archive").AssertOK().AssertSee("Archive")
 
-    Ok(())
+    return nil
 }
 ```
 
-When most of your tests need the same rows, such as your roles, seed each test database once instead. Call `seed_once` in `src/testing.rs`:
+When most of your tests need the same rows, such as your roles, seed each test database once instead. Call `SeedOnce` in `testing_test.go`:
 
-```rust
-pub fn configure() -> ApplicationBuilder {
-    crate::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .refresh_database()
-        .seed_once(crate::seeders::roles)
+```go
+func Configure() foundation.ApplicationBuilder {
+    return app.Configure().
+        ForTesting(os.Getenv("PWD")).
+        RefreshDatabase().
+        SeedOnce(seeders.Roles)
 }
 ```
 
@@ -826,186 +811,175 @@ A test may still call `seed` for the rows it adds on top. Seeders that already r
 
 To run a seeder before every test of a test application, without keeping its rows between tests, call `seed` on the builder:
 
-```rust
-fn app_with_posts() -> Application {
-    app::testing::configure().seed(app::seeders::posts).create()
+```go
+func appWithPosts() foundation.Application {
+    return app.TestingConfigure().Seed(seeders.Posts).Create()
 }
 
-#[laravel::test(app = app_with_posts)]
-async fn the_archive_paginates(app: Application) {
-    app.get("/archive?page=2").await.assert_ok();
+func TestArchivePaginates(t *testing.T) {
+    app := testing.NewWith(t, appWithPosts)
+    app.Get("/archive?page=2").AssertOK()
 }
 ```
 
-Both `seed` and `seed_once` require [`refresh_database`](#refreshing-the-database) to be enabled on your test application. Because `refresh_database` runs each test against an isolated database copy and rolls back changes automatically, requiring it prevents a test seeder from accidentally writing fixture data into a shared or local development database.
+Both `seed` and `SeedOnce` require [`RefreshDatabase`](#refreshing-the-database) to be enabled on your test application. Because `RefreshDatabase` runs each test against an isolated database copy and rolls back changes automatically, requiring it prevents a test seeder from accidentally writing fixture data into a shared or local development database.
 
 <a name="database-assertions"></a>
 ### Database assertions
 
-To check what your application wrote, use `assert_database_has` and the other database assertions. Each one reads the table when you await it:
+To check what your application wrote, use `AssertDatabaseHas` and the other database assertions. Each one reads the table when you await it:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn cancelling_an_import_fails_it(app: Application) {
-    app.post("/imports/7/cancel").await.assert_redirect();
+func TestCancellingAnImportFailsIt(t *testing.T) {
+    app := testing.New(t)
+    app.Post("/imports/7/cancel").AssertRedirect()
 
-    app.assert_database_has("imports", json!({ "id": 7, "status": "failed" })).await;
-    app.assert_database_missing("imports", json!({ "id": 7, "failed_at": null })).await;
-    app.assert_database_empty("import_chunks").await;
+    app.AssertDatabaseHas("imports", map[string]any{"id": 7, "status": "failed"})
+    app.AssertDatabaseMissing("imports", map[string]any{"id": 7, "failed_at": nil})
+    app.AssertDatabaseEmpty("import_chunks")
 }
 ```
 
 | Assertion | Asserts |
 | --- | --- |
-| `assert_database_has(table, columns)` | That a row has all the given column values |
-| `assert_database_missing(table, columns)` | That no row has all the given column values |
-| `assert_database_count(table, count)` | That the table has exactly `count` rows |
-| `assert_database_empty(table)` | That the table has no rows |
-| `assert_model_exists(&model)` | That the model's table has a row with the model's key |
-| `assert_model_missing(&model)` | That the model's table has no row with the model's key |
+| `AssertDatabaseHas(table, data)` | That a row has all the given column values |
+| `AssertDatabaseMissing(table, data)` | That no row has all the given column values |
+| `AssertDatabaseCount(table, count)` | That the table has exactly `count` rows |
+| `AssertDatabaseEmpty(table)` | That the table has no rows |
+| `AssertModelExists(model)` | That the model's table has a row with the model's key |
+| `AssertModelMissing(model)` | That the model's table has no row with the model's key |
 
-`null` matches SQL NULL, and numbers and booleans match however the database stores them. Write dates and times in the database's own text format: PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `assert_database_has` fails, it shows the rows that came closest, in that format.
+`null` matches SQL NULL, and numbers and booleans match however the database stores them. Write dates and times in the database's own text format: PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `AssertDatabaseHas` fails, it shows the rows that came closest, in that format.
 
-To read a connection other than the default, name it with `connection`, as in `app.assert_database_count("audits", 1).connection("reporting").await`.
+To read a connection other than the default, name it with `connection`, as in `app.AssertDatabaseCount("audits", 1).Connection("reporting")`.
 
-You can also query models directly inside a test and check their fields with standard assertions like `assert_eq!` and `assert!`, which is often cleaner when verifying enums, dates, or computed values:
+You can also query models directly inside a test and check their fields with standard assertions like `assert.Equal` and `assert!`, which is often cleaner when verifying enums, dates, or computed values:
 
-```rust
-let import = Import::find_or_fail(import.id).await?;
+```go
+imported, _ := models.ImportOrFail(ctx, id)
 
-assert_eq!(import.status, "failed");
-assert!(import.failed_at.is_some());
+assert.Equal(t, "failed", imported.Status)
+assert.NotNil(t, imported.FailedAt)
 ```
 
 <a name="fakes"></a>
 ## Fakes
 
-Instead of hitting external APIs, sending real emails, or running external processes in your tests, Laravel provides built-in fakes that intercept calls and record them for assertions. Each `fake()` function returns a guard handle that stays active until dropped, so bind it to a variable (such as `let mail = mail::fake();`) rather than discarding it with `let _ = ...`.
+Instead of hitting external APIs, sending real emails, or running external processes in your tests, Laravel provides built-in fakes that intercept calls and record them for assertions. Each `fake()` function returns a guard handle that stays active until dropped, so bind it to a variable (such as `m := mail.Fake()`) rather than discarding it with `_ = value`.
 
 Check out each subsystem's testing guide for its fake and assertion API:
 
-- [Broadcasting](broadcasting.md#testing) (`broadcast::fake`)
-- [Events](events.md#testing-events) (`event::fake`)
-- [Feature flags](feature-flags.md#testing) (`feature::fake`)
-- [File storage](filesystem.md#testing) (`storage::fake`)
-- [HTTP client](http-client.md#testing) (`client::fake`)
-- [Mail](mail.md#testing) (`mail::fake`)
-- [Notifications](notifications.md#testing) (`notification::fake`)
-- [Processes](processes.md#testing) (`process::fake`)
-- [Queues](queues.md#testing) (`queue::fake`)
-- [SMS](sms.md#testing) (`sms::fake`)
+- [Broadcasting](broadcasting.md#testing) (`broadcast.Fake`)
+- [Events](events.md#testing-events) (`event.Fake`)
+- [Feature flags](feature-flags.md#testing) (`feature.Fake`)
+- [File storage](filesystem.md#testing) (`storage.Fake`)
+- [HTTP client](http-client.md#testing) (`client.Fake`)
+- [Mail](mail.md#testing) (`mail.Fake`)
+- [Notifications](notifications.md#testing) (`notification.Fake`)
+- [Processes](processes.md#testing) (`process.Fake`)
+- [Queues](queues.md#testing) (`queue.Fake`)
+- [SMS](sms.md#testing) (`sms.Fake`)
 
 <a name="swapping-services"></a>
 ## Swapping services
 
 To test code that interacts with an external system, such as a payment gateway, swap the real [service](container.md) in the container for a fake. For example, suppose your checkout handler injects a `Stripe` service:
 
-```rust
-use app::services::Stripe;
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/app/services"
+)
 
-pub async fn store(stripe: Inject<Stripe>) -> laravel::Result<Redirect> {
-    stripe.charge(2_000).await?;
+func Store(stripe services.Stripe) (*httpx.Response, error) {
+    if err := stripe.Charge(2000); err != nil { return nil, err }
 
-    Ok(Redirect::to("/orders"))
+    return httpx.Redirect("/orders"), nil
 }
 ```
 
 You can give `Stripe` a `fake` constructor that records charges in memory instead of calling the Stripe API:
 
-```rust
-// src/services/stripe.rs
-use std::sync::Mutex;
+```go
+// services/stripe.go
+import "sync"
 
-pub struct Stripe {
-    mode: Mode,
+type Stripe interface {
+    Charge(cents uint64) error
 }
 
-enum Mode {
-    Live { api_key: String },
-    Fake(Mutex<Vec<u64>>),
+type LiveStripe struct { APIKey string }
+type FakeStripe struct {
+    mu      sync.Mutex
+    charges []uint64
 }
 
-impl Stripe {
-    pub fn fake() -> Self {
-        Self { mode: Mode::Fake(Mutex::default()) }
-    }
+func (s *LiveStripe) Charge(cents uint64) error { /* Live call... */ return nil }
 
-    pub async fn charge(&self, cents: u64) -> laravel::Result<()> {
-        match &self.mode {
-            Mode::Live { api_key } => {
-                // Send the charge request to Stripe...
-                Ok(())
-            }
-            Mode::Fake(charges) => {
-                charges.lock().unwrap().push(cents);
-                Ok(())
-            }
-        }
-    }
+func (s *FakeStripe) Charge(cents uint64) error {
+    s.mu.Lock()
+    defer s.mu.Unlock()
+    s.charges = append(s.charges, cents)
+    return nil
+}
 
-    pub fn assert_charged(&self, cents: u64) {
-        let Mode::Fake(charges) = &self.mode else {
-            panic!("Stripe is not faked");
-        };
-
-        assert!(charges.lock().unwrap().contains(&cents));
-    }
+func (s *FakeStripe) AssertCharged(t *testing.T, cents uint64) {
+    s.mu.Lock()
+    defer s.mu.Unlock()
+    for _, c := range s.charges { if c == cents { return } }
+    t.Fatalf("Stripe charge %d not found", cents)
 }
 ```
 
-In your test, `app.swap` replaces the service in the container and returns an `Arc<Stripe>` handle for assertions:
+In your test, `app.swap` replaces the service in the container and returns an `*Stripe` handle for assertions:
 
-```rust
-use app::services::Stripe;
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn checkout_charges_the_customer(app: Application) {
-    let stripe = app.swap(Stripe::fake());
+func TestCheckoutChargesCustomer(t *testing.T) {
+    app := testing.New(t)
+    stripe := &FakeStripe{}
+    app.Swap((*Stripe)(nil), stripe)
 
-    app.post("/checkout").await.assert_redirect();
+    app.Post("/checkout").AssertRedirect()
 
-    stripe.assert_charged(2_000);
+    stripe.AssertCharged(t, 2000)
 }
 ```
 
 Be sure to swap the service before sending any requests that resolve it.
 
-When your handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Geocoder>`, your fake can be a small struct of its own that implements the trait. Keep your own `Arc` of it for your assertions, and swap it in with `swap_as`. This fake geocoder returns fixed coordinates and records each address it's asked about, so the test never calls the real geocoding service:
+When your handlers take a [interface contract](container.md#trait-contracts), such as `Inject<dyn Geocoder>`, your fake can be a small struct of its own that implements the trait. Keep your own `Arc` of it for your assertions, and swap it in with `SwapAs`. This fake geocoder returns fixed coordinates and records each address it's asked about, so the test never calls the real geocoding service:
 
-```rust
-use std::sync::{Arc, Mutex};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+    "github.com/deonthomasgy/laravel-go/app/services"
+    "sync"
+)
 
-use app::services::geocoder::{Coordinates, Geocoder};
-use async_trait::async_trait;
-use laravel::testing::prelude::*;
-
-#[derive(Default)]
-struct FakeGeocoder {
-    addresses: Mutex<Vec<String>>,
+type FakeGeocoder struct {
+    mu        sync.Mutex
+    Addresses []string
 }
 
-#[async_trait]
-impl Geocoder for FakeGeocoder {
-    async fn locate(&self, address: &str) -> laravel::Result<Coordinates> {
-        self.addresses.lock().unwrap().push(address.to_owned());
-
-        Ok(Coordinates { latitude: 41.8781, longitude: -87.6298 })
-    }
+func (f *FakeGeocoder) Locate(address string) (services.Coordinates, error) {
+    f.mu.Lock()
+    f.Addresses = append(f.Addresses, address)
+    f.mu.Unlock()
+    return services.Coordinates{Latitude: 41.8781, Longitude: -87.6298}, nil
 }
 
-#[laravel::test]
-async fn stores_are_found_near_the_address(app: Application) {
-    let geocoder = Arc::new(FakeGeocoder::default());
+func TestStoresFoundNearAddress(t *testing.T) {
+    app := testing.New(t)
+    geocoder := &FakeGeocoder{}
+    app.Swap((*services.Geocoder)(nil), geocoder)
 
-    app.swap_as(Arc::clone(&geocoder) as Arc<dyn Geocoder>);
+    app.Get("/stores?address=Chicago").AssertOK()
 
-    app.get("/stores?address=Chicago").await.assert_ok();
-
-    assert_eq!(*geocoder.addresses.lock().unwrap(), ["Chicago"]);
+    assert.Equal(t, []string{"Chicago"}, geocoder.Addresses)
 }
 ```
 
@@ -1014,43 +988,43 @@ async fn stores_are_found_near_the_address(app: Application) {
 
 To test time-dependent behavior, such as an invitation expiring, advance your application's clock instead of sleeping. For example, suppose invitation links expire after 24 hours:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn invitations_expire_after_a_day(app: Application) {
-    let invitation = app.post("/invitations").await;
+func TestInvitationsExpireAfterADay(t *testing.T) {
+    app := testing.New(t)
+    invitation := app.Post("/invitations")
 
-    let link = invitation.json()["link"].as_str().unwrap().to_owned();
+    link := invitation.JSON().Get("link").String()
 
-    app.travel(25.hours());
+    app.Travel(25 * time.Hour)
 
-    app.get(&link).await.assert_forbidden();
+    app.Get(link).AssertForbidden()
 }
 ```
 
-`travel` takes a span in any unit, such as `25.hours()` or `1.month()`. After it travels, the application's time stands still until you call `travel_back`. You may also call these methods:
+`travel` takes a span in any unit, such as `25.hours()` or `1.month()`. After it travels, the application's time stands still until you call `TravelBack`. You may also call these methods:
 
-- `travel_to(time)` travels to a time, such as a `ZonedDateTime` or a `Timestamp`.
-- `freeze_time()` stops time where it is.
-- `freeze_second()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
-- `travel_back()` returns to the present.
+- `TravelTo(time)` travels to a time, such as a `ZonedDateTime` or a `Timestamp`.
+- `FreezeTime()` stops time where it is.
+- `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
+- `TravelBack()` returns to the present.
 
-Each test application maintains an isolated clock, so concurrent tests never shift each other's time. Read the current time with [`laravel::now()`](time.md#the-current-time) rather than `ZonedDateTime::now()` or `SystemTime::now()` so tests can control it.
+Each test application maintains an isolated clock, so concurrent tests never shift each other's time. Read the current time with [`foundation.Now()`](time.md#the-current-time) rather than `time.Now()` or `time.Now()` so tests can control it.
 
 <a name="testing-without-requests"></a>
 ## Testing without requests
 
-Some code is easier to test by invoking it directly rather than through an HTTP request. Because a test accepting `Application` runs inside the application context, you can call your own functions and resolve [services](container.md) with `app.resolve::<T>()`, returning the same instance your handlers receive. For example, suppose your application registers a `Cart` service with a `count` method:
+Some code is easier to test by invoking it directly rather than through an HTTP request. Because a test accepting `Application` runs inside the application context, you can call your own functions and resolve [services](container.md) with `foundation.Resolve[T](app)`, returning the same instance your handlers receive. For example, suppose your application registers a `Cart` service with a `count` method:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn the_cart_starts_empty(app: Application) {
-    let cart = app.resolve::<Cart>().await;
+func TestTheCartStartsEmpty(t *testing.T) {
+    app := testing.New(t)
+    cart := foundation.Resolve[*Cart](app)
 
-    assert_eq!(cart.count(), 0);
+    assert.Equal(t, 0, cart.Count())
 }
 ```
 
@@ -1059,18 +1033,17 @@ async fn the_cart_starts_empty(app: Application) {
 
 Call `app.command(...)` to execute a [console command](console.md), capture its output, and assert on both the exit status and output streams:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/testing"
 
-#[laravel::test]
-async fn newsletters_can_be_sent(app: Application) {
-    app.command("newsletter:send --queue=high")
-        .await
-        .assert_successful()
-        .assert_error_output_contains("Sent.");
+func TestNewslettersCanBeSent(t *testing.T) {
+    app := testing.New(t)
+    app.Command("newsletter:send --queue=high").
+        AssertSuccessful().
+        AssertErrorOutputContains("Sent.")
 }
 ```
 
-Status messages such as `console.success` write to stderr, so verify them with `assert_error_output_contains`. Verify stdout output (from `line` and tables) with `assert_output_contains`. You may also assert absence with `assert_output_missing`, `assert_error_output_missing`, and `assert_no_output`.
+Status messages such as `console.success` write to stderr, so verify them with `AssertErrorOutputContains`. Verify stdout output (from `line` and tables) with `AssertOutputContains`. You may also assert absence with `AssertOutputMissing`, `AssertErrorOutputMissing`, and `AssertNoOutput`.
 
-To simulate interactive user input, chain `expects_question`, `expects_confirmation`, or other `expects_` helpers before awaiting the command. To learn more, check out [Testing commands](console.md#testing-commands) in the console guide.
+To simulate interactive user input, chain `ExpectsQuestion`, `ExpectsConfirmation`, or other `Expects` helpers before awaiting the command. To learn more, check out [Testing commands](console.md#testing-commands) in the console guide.

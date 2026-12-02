@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Authorization
 
@@ -26,121 +26,111 @@ While [authentication](authentication.md) identifies who the current user is, au
 
 Laravel organizes authorization rules into policies. Each policy is a struct whose methods define abilities (such as `update` or `delete`) for a specific model or resource. Because you pass the policy method itself when checking an ability, misspelled names or mismatched model types are caught at compile time:
 
-```rust
-user.authorize(PostPolicy::update, &post).await?;
+```go
+if err := auth.Authorize(ctx, user, policies.Post.Update, post); err != nil {
+    return err
+}
 ```
 
 <a name="writing-policies"></a>
 ## Writing policies
 
-Define a policy by annotating an `impl` block with `#[policy]`, typically on a unit struct named after the model. Each method accepts the user first, followed by the model (if applicable), and returns whether the action is allowed.
+Define a policy by annotating an method set with ``policy:"..."``, typically on a unit struct named after the model. Each method accepts the user first, followed by the model (if applicable), and returns whether the action is allowed.
 
-For example, suppose each `Post` model stores the author's `user_id`. This policy (placed in `src/policies/post.rs`, or directly alongside the model in `src/models/post.rs`) allows only the author to update or delete a post:
+For example, suppose each `Post` model stores the author's `UserID`. This policy (placed in `internal/policies/post.go`, or directly alongside the model in `internal/models/post.go`) allows only the author to update or delete a post:
 
-```rust
-use laravel::auth::policy;
+```go
+package policies
 
-use crate::models::{Post, User};
+import (
+    "github.com/deonthomasgy/laravel-go/framework/policy"
+    "github.com/deonthomasgy/laravel-go/internal/models"
+)
 
-pub struct PostPolicy;
+type postPolicy struct{}
 
-#[policy]
-impl PostPolicy {
-    pub fn update(user: &User, post: &Post) -> bool {
-        user.id == post.user_id
-    }
+var Post postPolicy
 
-    pub fn delete(user: &User, post: &Post) -> bool {
-        user.id == post.user_id
-    }
+func (p postPolicy) Update(user *models.User, post *models.Post) bool {
+    return user.ID == post.UserID
+}
+
+func (p postPolicy) Delete(user *models.User, post *models.Post) bool {
+    return user.ID == post.UserID
 }
 ```
 
-If you define a policy alongside its model in `src/models/post.rs`, re-export it from `src/models/mod.rs`:
+If you define a policy alongside its model in `internal/models/post.go`, re-export it from `internal/models/models.go`:
 
-```rust
-// src/models/mod.rs
-mod post;
-mod user;
+```go
+// internal/models/models.go
+package models
 
-pub use post::{Post, PostFactory, PostPolicy};
-pub use user::{User, UserFactory};
+// In Go, models are typically grouped in one package or sub-packages.
+// Exporting Post, PostFactory, PostPolicy, User, UserFactory happens via uppercase naming.
 ```
 
-If you prefer keeping policies in their own `src/policies` directory, declare the `policies` module in `src/lib.rs` (as [adding your own modules](structure.md#adding-your-own-modules) describes) and re-export each policy from `src/policies/mod.rs`:
+If you prefer keeping policies in their own `src/policies` directory, declare the `policies` module in `cmd/app/main.go` (as [adding your own modules](structure.md#adding-your-own-modules) describes) and re-export each policy from `internal/policies/policies.go`:
 
-```rust
-// src/lib.rs
-pub mod policies;
+```go
+// internal/policies/policies.go
+package policies
 
-// src/policies/mod.rs
-mod post;
-
-pub use post::PostPolicy;
+// Exported policies are accessed via the package members.
+var Post postPolicy
 ```
 
-Name each method after the action it allows. The usual names are `view_any`, `view`, `create`, `update`, `delete`, `restore`, and `force_delete`, but you may add any ability your application needs.
+Name each method after the action it allows. The usual names are `ViewAny`, `view`, `create`, `update`, `delete`, `restore`, and `ForceDelete`, but you may add any ability your application needs.
 
-Because `#[policy]` treats every function in the block as an ability, place shared helper functions in a separate `impl` block without `#[policy]`:
+Because ``policy:"..."`` treats every function in the block as an ability, place shared helper functions in a separate method set without ``policy:"..."``:
 
-```rust
-#[policy]
-impl PostPolicy {
-    pub fn update(user: &User, post: &Post) -> bool {
-        Self::owns(user, post)
-    }
-
-    pub fn delete(user: &User, post: &Post) -> bool {
-        Self::owns(user, post)
-    }
+```go
+func (p postPolicy) Update(user *models.User, post *models.Post) bool {
+    return p.owns(user, post)
 }
 
-impl PostPolicy {
-    fn owns(user: &User, post: &Post) -> bool {
-        user.id == post.user_id
-    }
+func (p postPolicy) Delete(user *models.User, post *models.Post) bool {
+    return p.owns(user, post)
+}
+
+func (p postPolicy) owns(user *models.User, post *models.Post) bool {
+    return user.ID == post.UserID
 }
 ```
 
 <a name="denying-with-a-message"></a>
 ### Policy responses
 
-A policy method returning `false` denies the action with a `403` status and the default message "This action is unauthorized." To return a custom denial message instead, return an `Access` response using `Access::allow()` and `Access::deny(..)`:
+A policy method returning `false` denies the action with a `403` status and the default message "This action is unauthorized." To return a custom denial message instead, return an `Access` response using `policy.Allow()` and `policy.Deny("value")`:
 
-```rust
-use laravel::auth::{Access, policy};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/policy"
 
-#[policy]
-impl PostPolicy {
-    pub fn update(user: &User, post: &Post) -> Access {
-        if user.id == post.user_id {
-            Access::allow()
-        } else {
-            Access::deny("You do not own this post.")
-        }
+func (p postPolicy) Update(user *models.User, post *models.Post) *policy.Access {
+    if user.ID == post.UserID {
+        return policy.Allow()
     }
+
+    return policy.Deny("You do not own this post.")
 }
 ```
 
-When you want to hide whether a record exists from unauthorized users (such as another team's private project), return `Access::deny_as_not_found()`, which responds with a `404` status instead of `403`:
+When you want to hide whether a record exists from unauthorized users (such as another team's private project), return `policy.DenyAsNotFound()`, which responds with a `404` status instead of `403`:
 
-```rust
-#[policy]
-impl ProjectPolicy {
-    pub fn view(user: &User, project: &Project) -> Access {
-        if user.team_id == project.team_id {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        }
+```go
+func (p projectPolicy) View(user *models.User, project *models.Project) *policy.Access {
+    if user.TeamID == project.TeamID {
+        return policy.Allow()
     }
+
+    return policy.DenyAsNotFound()
 }
 ```
 
-If you need a different HTTP status code altogether, call `Access::deny_with_status(..)`, which responds with that status code and its standard reason phrase:
+If you need a different HTTP status code altogether, call `policy.DenyWithStatus(value)`, which responds with that status code and its standard reason phrase:
 
-```rust
-Access::deny_with_status(401)
+```go
+policy.DenyWithStatus(401)
 ```
 
 <a name="abilities-without-a-record"></a>
@@ -148,116 +138,105 @@ Access::deny_with_status(401)
 
 Some abilities don't involve a record yet, such as creating a post. Their methods take only the user. This one lets users create posts once they've verified their email:
 
-```rust
-#[policy]
-impl PostPolicy {
-    pub fn create(user: &User) -> bool {
-        user.email_verified_at.is_some()
-    }
-
-    // ...
+```go
+func (p postPolicy) Create(user *models.User) bool {
+    return user.EmailVerifiedAt != nil
 }
 ```
 
-Abilities that don't involve a specific model, such as viewing an admin dashboard, go in their own policy. For example, suppose your users have an `is_admin` column:
+Abilities that don't involve a specific model, such as viewing an admin dashboard, go in their own policy. For example, suppose your users have an `IsAdmin` column:
 
-```rust
-use laravel::auth::policy;
+```go
+package policies
 
-use crate::models::User;
+import "github.com/deonthomasgy/laravel-go/internal/models"
 
-pub struct AdminPolicy;
+type adminPolicy struct{}
 
-#[policy]
-impl AdminPolicy {
-    pub fn view_dashboard(user: &User) -> bool {
-        user.is_admin
-    }
+var Admin adminPolicy
+
+func (p adminPolicy) ViewDashboard(user *models.User) bool {
+    return user.IsAdmin
 }
 ```
 
 <a name="guests"></a>
 ### Guests
 
-By default, a policy method accepting `&User` automatically denies guests without running. To evaluate guests explicitly, accept `Option<&User>`, which receives `None` for unauthenticated visitors. For example, suppose posts have a `published` column so anyone may view published posts while only authors may view drafts:
+By default, a policy method accepting `*User` automatically denies guests without running. To evaluate guests explicitly, accept `*models.User`, which receives `nil` for unauthenticated visitors. For example, suppose posts have a `published` column so anyone may view published posts while only authors may view drafts:
 
-```rust
-#[policy]
-impl PostPolicy {
-    pub fn view(user: Option<&User>, post: &Post) -> bool {
-        post.published || user.is_some_and(|user| user.id == post.user_id)
-    }
-
-    // ...
+```go
+func (p postPolicy) View(user *models.User, post *models.Post) bool {
+    return post.Published || (user != nil && user.ID == post.UserID)
 }
 ```
 
 <a name="before"></a>
 ### Allowing administrators everything
 
-Sometimes you may have administrators who are permitted to perform every action a policy covers. Rather than check `is_admin` in every method, add a `before` method. It takes the user and returns an `Option<bool>`:
+Sometimes you may have administrators who are permitted to perform every action a policy covers. Rather than check `IsAdmin` in every method, add a `before` method. It takes the user and returns an `*bool`:
 
-```rust
-#[policy]
-impl PostPolicy {
-    fn before(user: &User) -> Option<bool> {
-        user.is_admin.then_some(true)
+```go
+func (p postPolicy) Before(user *models.User) *bool {
+    if user.IsAdmin {
+        b := true
+        return &b
     }
-
-    // ...
+    return nil
 }
 ```
 
 The `before` method executes automatically before every other method in the policy:
 
-- Returning `Some(true)` immediately grants permission without running the requested ability method.
-- Returning `Some(false)` immediately denies permission.
-- Returning `None` falls through to the requested ability method (such as `update` or `delete`) so it can decide for itself.
+- Returning a non-nil value immediately grants permission without running the requested ability method.
+- Returning a non-nil value immediately denies permission.
+- Returning `nil` falls through to the requested ability method (such as `update` or `delete`) so it can decide for itself.
 
-Because `before` receives `&User`, it is skipped for unauthenticated guests, allowing guest-accessible methods that accept `Option<&User>` to evaluate guests directly.
+Because `before` receives `*User`, it is skipped for unauthenticated guests, allowing guest-accessible methods that accept `*models.User` to evaluate guests directly.
 
-If your `before` check needs to know which ability is being evaluated (for example, allowing administrators everything except permanently deleting posts), accept the method's name as a second `&str` parameter:
+If your `before` check needs to know which ability is being evaluated (for example, allowing administrators everything except permanently deleting posts), accept the method's name as a second `string` parameter:
 
-```rust
-#[policy]
-impl PostPolicy {
-    fn before(user: &User, ability: &str) -> Option<bool> {
-        if ability == "force_delete" {
-            return None;
-        }
-
-        user.is_admin.then_some(true)
+```go
+func (p postPolicy) Before(user *models.User, ability string) *bool {
+    if ability == "ForceDelete" {
+        return nil
     }
 
-    // ...
+    if user.IsAdmin {
+        b := true
+        return &b
+    }
+    return nil
 }
 ```
 
 <a name="asynchronous-checks"></a>
 ### Asynchronous checks
 
-When an authorization check needs to query the database, make the policy method `async` and return `laravel::Result`. For example, this policy allows authors to delete a post only while it has no comments:
+When an authorization check needs to query the database, make the policy method `asynchronous` and return `error`. For example, this policy allows authors to delete a post only while it has no comments:
 
-```rust
-use laravel::auth::{Access, policy};
+```go
+import (
+    "context"
+    "github.com/deonthomasgy/laravel-go/framework/policy"
+    "github.com/deonthomasgy/laravel-go/internal/models"
+)
 
-use crate::models::{Comment, Post, User};
-
-#[policy]
-impl PostPolicy {
-    pub async fn delete(user: &User, post: &Post) -> laravel::Result<Access> {
-        if user.id != post.user_id {
-            return Ok(Access::deny("You do not own this post."));
-        }
-
-        if Comment::query().filter(Comment::post_id.eq(post.id)).exists().await? {
-            return Ok(Access::deny("You can't delete a post with comments."));
-        }
-
-        Ok(Access::allow())
+func (p postPolicy) Delete(ctx context.Context, user *models.User, post *models.Post) (*policy.Access, error) {
+    if user.ID != post.UserID {
+        return policy.Deny("You do not own this post."), nil
     }
 
-    // ...
+    exists, err := models.Comments().Where("post_id", post.ID).Exists(ctx)
+    if err != nil {
+        return nil, err
+    }
+
+    if exists {
+        return policy.Deny("You can't delete a post with comments."), nil
+    }
+
+    return policy.Allow(), nil
 }
 ```
 
@@ -270,29 +249,35 @@ Once your policy is defined, check abilities in your handlers using `authorize` 
 
 In a handler, extract the signed-in user with `Authenticated<User>` and resolve the target model via [route model binding](models.md#route-model-binding):
 
-```rust
-use laravel::inertia::{self, Page, props};
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/framework/inertia"
+    "github.com/deonthomasgy/laravel-go/internal/policies"
+)
 
-use crate::models::{Post, User};
-use crate::policies::post::PostPolicy;
+func Edit(request *httpx.Request) *httpx.Response {
+    user := auth.User(request)
+    post := request.Param("post") // Type assertion/binding omitted for brevity
 
-pub async fn edit(
-    user: Authenticated<User>,
-    post: Post,
-) -> laravel::Result<Page> {
-    user.authorize(PostPolicy::update, &post).await?;
+    if err := auth.Authorize(request.Context(), user, policies.Post.Update, post); err != nil {
+        return httpx.JSONError(err, 403)
+    }
 
-    Ok(inertia::render("Posts/Edit", props! { "post" => &post }))
+    return inertia.Render(request, "Posts/Edit", map[string]any{"post": post})
 }
 
-pub async fn show(
-    user: Authenticated<User>,
-    post: Post,
-) -> laravel::Result<Page> {
-    let can_delete = user.can(PostPolicy::delete, &post).await?;
+func Show(request *httpx.Request) *httpx.Response {
+    user := auth.User(request)
+    post := request.Param("post")
 
-    Ok(inertia::render("Posts/Show", props! { "post" => &post, "canDelete" => can_delete }))
+    canDelete := auth.Can(request.Context(), user, policies.Post.Delete, post)
+
+    return inertia.Render(request, "Posts/Show", map[string]any{
+        "post":      post,
+        "canDelete": canDelete,
+    })
 }
 ```
 
@@ -300,13 +285,17 @@ pub async fn show(
 
 Both methods come from the `Authorizable` trait imported by the [prelude](prelude.md) and automatically implemented for every `Authenticatable` model.
 
-For abilities that do not take a model or any additional arguments beyond the user (such as `PostPolicy::create`), pass `()` as the second argument:
+For abilities that do not take a model or any additional arguments beyond the user (such as `policies.Post.Create`), pass `()` as the second argument:
 
-```rust
-pub async fn create(user: Authenticated<User>) -> laravel::Result<Page> {
-    user.authorize(PostPolicy::create, ()).await?;
+```go
+func Create(request *httpx.Request) *httpx.Response {
+    user := auth.User(request)
 
-    Ok(inertia::render("Posts/Create", props! {}))
+    if err := auth.Authorize(request.Context(), user, policies.Post.Create, nil); err != nil {
+        return httpx.JSONError(err, 403)
+    }
+
+    return inertia.Render(request, "Posts/Create", nil)
 }
 ```
 
@@ -315,111 +304,102 @@ pub async fn create(user: Authenticated<User>) -> laravel::Result<Page> {
 
 When a route is accessible to guests as well as signed-in users, call `can` or `authorize` on `Auth<User>` or `Request`:
 
-```rust
-use laravel::auth::Auth;
-use laravel::inertia::Page;
-use laravel::prelude::*;
+```go
+func Show(request *httpx.Request) *httpx.Response {
+    user := auth.User(request)
+    post := request.Param("post")
 
-use crate::models::{Post, User};
-use crate::policies::post::PostPolicy;
-
-pub async fn show(auth: Auth<User>, post: Post) -> laravel::Result<Page> {
-    auth.authorize(PostPolicy::view, &post).await?;
+    if err := auth.Authorize(request.Context(), user, policies.Post.View, post); err != nil {
+        return httpx.JSONError(err, 403)
+    }
 
     // ...
 }
 
-pub async fn create(request: Request) -> laravel::Result<Page> {
-    request.authorize(PostPolicy::create, ()).await?;
+func Create(request *httpx.Request) *httpx.Response {
+    if err := auth.AuthorizeRequest(request, policies.Post.Create, nil); err != nil {
+        return httpx.JSONError(err, 403)
+    }
 
     // ...
 }
 ```
 
-Guests receive a `403` from `authorize` and `false` from `can` unless the policy method accepts [`Option<&User>`](#guests).
+Guests receive a `403` from `authorize` and `false` from `can` unless the policy method accepts [`*models.User`](#guests).
 
 <a name="passing-more-arguments"></a>
 ### Passing more arguments
 
 A policy method may accept up to three additional arguments after the user when a decision depends on multiple models. For example, suppose an author may move a post into a `Category` only if that category is unlocked:
 
-```rust
-use laravel::auth::policy;
+```go
+package policies
 
-use crate::models::{Category, Post, User};
+import "github.com/deonthomasgy/laravel-go/internal/models"
 
-#[policy]
-impl PostPolicy {
-    pub fn move_to(user: &User, post: &Post, category: &Category) -> bool {
-        user.id == post.user_id && !category.locked
-    }
-
-    // ...
+func (p postPolicy) MoveTo(user *models.User, post *models.Post, category *models.Category) bool {
+    return user.ID == post.UserID && !category.Locked
 }
 ```
 
 Pass two or three arguments as a tuple, in the method's order:
 
-```rust
-user.authorize(PostPolicy::move_to, (&post, &category)).await?;
+```go
+err := auth.Authorize(ctx, user, policies.Post.MoveTo, post, category)
 ```
 
 <a name="authorizing-a-form"></a>
 ### Authorizing a form
 
-A [form type](validation.md#authorizing-the-request) can authorize the incoming request automatically using `#[validate(authorize(..))]`, so your handler does not need to call `authorize` itself. When the policy method expects a model (such as `Post` on a `/posts/{post}` route), pass `route("post")` to resolve that route parameter and pass the model to the policy:
+A [form type](validation.md#authorizing-the-request) can authorize the incoming request automatically using ``authorize:"value"``, so your handler does not need to call `authorize` itself. When the policy method expects a model (such as `Post` on a `/posts/{post}` route), pass `route("post")` to resolve that route parameter and pass the model to the policy:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/internal/policies"
+)
 
-use crate::models::Post;
-use crate::policies::post::PostPolicy;
-
-#[laravel::input]
-#[validate(authorize(PostPolicy::update, route("post")))]
-pub struct UpdatePost {
-    #[validate(required, max_length(255))]
-    title: String,
+type UpdatePost struct {
+    Title string `validate:"required,max:255" authorize:"PostPolicy.Update,route:post"`
 }
 
-pub async fn update(post: Post, Valid(input): Valid<UpdatePost>) -> laravel::Result<Redirect> {
+func Update(request *httpx.Request, input UpdatePost) *httpx.Response {
     // Only users who may update the post get here, with a valid title...
 
-    Ok(Redirect::back())
+    return httpx.Redirect().Back()
 }
 ```
 
-`Valid<UpdatePost>` checks `PostPolicy::update` for the current user before it validates the input. A user who may not update the post gets the denial's response, not validation errors.
+`Valid<UpdatePost>` checks `policies.Post.Update` for the current user before it validates the input. A user who may not update the post gets the denial's response, not validation errors.
 
-For an ability without a record, leave out the arguments, as in `#[validate(authorize(PostPolicy::create))]`. List several records in the method's order, as in `authorize(PostPolicy::move_to, route("post"), route("category"))`.
+For an ability without a record, leave out the arguments, as in ``authorize:"PostPolicy.Create"``. List several records in the method's order, as in `authorize:"PostPolicy.MoveTo,route:post,route:category"`.
 
 <a name="checking-types-other-than-users"></a>
 ### Checking types other than users
 
-A policy may decide abilities for a type other than your user, such as a team whose plan limits how many projects it has. Implement `Authorizable` for the type with an empty `impl`, and write the policy with the type first:
+A policy may decide abilities for a type other than your user, such as a team whose plan limits how many projects it has. Implement `Authorizable` for the type with an empty method set, and write the policy with the type first:
 
-```rust
-use laravel::auth::{Authorizable, policy};
+```go
+package policies
 
-use crate::models::Team;
+import "github.com/deonthomasgy/laravel-go/internal/models"
 
-impl Authorizable for Team {}
+type projectPolicy struct{}
 
-pub struct ProjectPolicy;
+var Project projectPolicy
 
-#[policy]
-impl ProjectPolicy {
-    pub fn create(team: &Team) -> bool {
-        team.projects_count < team.project_limit
-    }
+func (p projectPolicy) Create(team *models.Team) bool {
+    return team.ProjectsCount < team.ProjectLimit
 }
 ```
 
 Then check the team as you would a user, such as in a handler for the route `/teams/{team}/projects`:
 
-```rust
-pub async fn store(team: Team) -> laravel::Result<Redirect> {
-    team.authorize(ProjectPolicy::create, ()).await?;
+```go
+func Store(request *httpx.Request, team *models.Team) *httpx.Response {
+    if err := auth.Authorize(request.Context(), team, policies.Project.Create, nil); err != nil {
+        return httpx.JSONError(err, 403)
+    }
 
     // ...
 }
@@ -437,20 +417,20 @@ Your pages often need to know what the user may do, so they can hide an **Edit**
 
 For server-rendered [views](views.md), evaluate the abilities in your handler and pass them through `data!`:
 
-```rust
-use laravel::prelude::*;
-use laravel::view::View;
+```go
+func Show(request *httpx.Request) *httpx.Response {
+    user := auth.User(request)
+    post := request.Param("post")
 
-use crate::models::{Post, User};
-use crate::policies::post::PostPolicy;
+    can := map[string]bool{
+        "update": auth.Can(request.Context(), user, policies.Post.Update, post),
+        "delete": auth.Can(request.Context(), user, policies.Post.Delete, post),
+    }
 
-pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<View> {
-    let can = data! {
-        update => user.can(PostPolicy::update, &post).await?,
-        delete => user.can(PostPolicy::delete, &post).await?,
-    };
-
-    Ok(view("posts.show", data! { post, can }))
+    return httpx.HTML("posts.show", map[string]any{
+        "post": post,
+        "can":  can,
+    })
 }
 ```
 
@@ -462,56 +442,45 @@ Then branch on those booleans in your template:
 {% endif %}
 ```
 
-For abilities that every template needs, share them for the current request with [`laravel::view::share`](views.md#sharing-data-with-all-views) inside a middleware.
+For abilities that every template needs, share them for the current request with [`view.Share`](views.md#sharing-data-with-all-views) inside a middleware.
 
 <a name="sharing-abilities-with-inertia"></a>
 ### With Inertia
 
 With [Inertia](inertia.md), pass the checked abilities as props:
 
-```rust
-use laravel::inertia::{self, Page, props};
-use laravel::prelude::*;
-use serde_json::json;
+```go
+func Show(request *httpx.Request) *httpx.Response {
+    user := auth.User(request)
+    post := request.Param("post")
 
-use crate::models::{Post, User};
-use crate::policies::post::PostPolicy;
+    can := map[string]bool{
+        "update": auth.Can(request.Context(), user, policies.Post.Update, post),
+        "delete": auth.Can(request.Context(), user, policies.Post.Delete, post),
+    }
 
-pub async fn show(
-    user: Authenticated<User>,
-    post: Post,
-) -> laravel::Result<Page> {
-    let can = json!({
-        "update": user.can(PostPolicy::update, &post).await?,
-        "delete": user.can(PostPolicy::delete, &post).await?,
-    });
-
-    Ok(inertia::render("Posts/Show", props! { "post" => &post, "can" => can }))
+    return inertia.Render(request, "Posts/Show", map[string]any{
+        "post": post,
+        "can":  can,
+    })
 }
 ```
 
 For abilities that every page needs, such as whether the user may create posts, return them from your Inertia middleware's [`share`](inertia.md#shared-data) method, in `src/http/middleware`:
 
-```rust
-use laravel::http::Request;
-use laravel::inertia::{self, Props, props};
-use serde_json::json;
+```go
+func (m *HandleInertiaRequests) Share(request *httpx.Request) map[string]any {
+    user := auth.User(request)
 
-use crate::models::User;
-use crate::policies::post::PostPolicy;
-
-impl inertia::Middleware for HandleInertiaRequests {
-    async fn share(&self, request: &Request) -> laravel::Result<Props> {
-        let user: Option<User> = request.user().await?;
-
-        Ok(props! {
-            auth => json!({
-                "user": user,
-                "permissions": {
-                    "post": { "create": request.can(PostPolicy::create, ()).await? },
+    return map[string]any{
+        "auth": map[string]any{
+            "user": user,
+            "permissions": map[string]any{
+                "post": map[string]any{
+                    "create": auth.Can(request.Context(), user, policies.Post.Create, nil),
                 },
-            }),
-        })
+            },
+        },
     }
 }
 ```
@@ -521,45 +490,41 @@ A hidden button does not protect an endpoint, so the handler for the action must
 <a name="testing"></a>
 ## Testing
 
-To test a handler's authorization, send requests as different users with [`acting_as`](authentication.md#testing), and check each response:
+To test a handler's authorization, send requests as different users with [`ActingAs`](authentication.md#testing), and check each response:
 
-```rust
-use laravel::model::create;
-use laravel::testing::prelude::*;
+```go
+func TestOnlyTheAuthorMayUpdateAPost(t *testing.T) {
+	app := foundation.New()
 
-#[laravel::test]
-async fn only_the_author_may_update_a_post(app: Application) -> laravel::Result<()> {
-    let author = create!(User {
-        name: "Taylor",
-        email: "taylor@laravel.com",
-        password: "password",
-    })
-    .await?;
+	author := models.UserFactory.Create(map[string]any{
+		"Name":     "Taylor",
+		"Email":    "taylor@laravel.com",
+		"Password": "password",
+	})
 
-    let other = create!(User {
-        name: "Abigail",
-        email: "abigail@laravel.com",
-        password: "password",
-    })
-    .await?;
+	other := models.UserFactory.Create(map[string]any{
+		"Name":     "Abigail",
+		"Email":    "abigail@laravel.com",
+		"Password": "password",
+	})
 
-    let post = create!(Post { user_id: author.id, title: "Hello", published: true }).await?;
+	post := models.PostFactory.Create(map[string]any{
+		"UserID":    author.ID,
+		"Title":     "Hello",
+		"Published": true,
+	})
 
-    app.put(format!("/posts/{}", post.id))
-        .acting_as(&other)
-        .json(json!({ "title": "Goodbye" }))
-        .await
-        .assert_forbidden()
-        .assert_json_path("message", "You do not own this post.");
+	testing.Request(app, "PUT", "/posts/"+post.ID).
+		ActingAs(other).
+		JSON(map[string]any{"title": "Goodbye"}).
+		AssertStatus(403).
+		AssertJSON("message", "You do not own this post.")
 
-    app.put(format!("/posts/{}", post.id))
-        .acting_as(&author)
-        .json(json!({ "title": "Goodbye" }))
-        .await
-        .assert_redirect();
-
-    Ok(())
+	testing.Request(app, "PUT", "/posts/"+post.ID).
+		ActingAs(author).
+		JSON(map[string]any{"title": "Goodbye"}).
+		AssertStatus(302)
 }
 ```
 
-A policy method is an ordinary function, so a unit test may also call it directly with records you build in the test, as in `PostPolicy::update(&user, &post)`. `before` runs in a direct call too.
+A policy method is an ordinary function, so a unit test may also call it directly with records you build in the test, as in `policies.Post.Update(user, post)`. `before` runs in a direct call too.

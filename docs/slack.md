@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Slack
 
@@ -26,32 +26,31 @@ Many teams already monitor Slack for deploys, payments, and operational alerts, 
 
 For example, suppose your application has a `Team` model. This notification alerts a team when their site is deployed:
 
-```rust
-use laravel::notification;
-use laravel::slack::{self, Button, Message, Section};
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/slack"
+)
 
-pub struct Deployed {
-    pub site: String,
-    pub commit: String,
-    pub url: String,
+type Deployed struct {
+	Site   string
+	Commit string
+	URL    string
 }
 
-#[notification]
-impl Deployed {
-    fn slack(&self, _team: &Team) -> Message {
-        Message::new(format!("{} was deployed", self.site))
-            .header("Deployment finished")
-            .section(Section::new(slack::markdown!(
-                "Deployed `{}` to *{}*.",
-                self.commit,
-                self.site,
-            )))
-            .actions([Button::link("View deployment", &self.url).primary()])
-    }
+func (n Deployed) ToSlack(team *Team) *slack.Message {
+	return slack.NewMessage(fmt.Sprintf("%s was deployed", n.Site)).
+		Header("Deployment finished").
+		Section(slack.Markdown(
+			"Deployed `%s` to *%s*.",
+			n.Commit,
+			n.Site,
+		)).
+		Actions(slack.NewButton("View deployment").Link(n.URL).Primary())
 }
 ```
 
-Send it through `notification::to(&team).send(deployed)` once you've [set up a Slack app](#setting-up-a-slack-app) and given the team a [Slack route](#routing-notifications).
+Send it through `notifications.To(team).Send(deployed)` once you've [set up a Slack app](#setting-up-a-slack-app) and given the team a [Slack route](#routing-notifications).
 
 <a name="setting-up-a-slack-app"></a>
 ## Setting up a Slack app
@@ -76,33 +75,33 @@ Notifiables implement `ReceivesSlack` to specify where their Slack messages are 
 <a name="posting-to-your-own-workspace"></a>
 ### Posting to your own workspace
 
-Suppose your teams table has a nullable `slack_channel_id` column:
+Suppose your teams table has a nullable `SlackChannelID` column:
 
-```rust
-use laravel::notification::ReceivesSlack;
-use laravel::slack::Route;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-impl ReceivesSlack for Team {
-    fn slack_route(&self) -> Option<Route> {
-        self.slack_channel_id.as_deref().map(Route::channel)
-    }
+func (t *Team) SlackRoute() *slack.Route {
+	if t.SlackChannelID != "" {
+		return slack.RouteChannel(t.SlackChannelID)
+	}
+	return nil
 }
 ```
 
-When `slack_route` returns `None`, as it does here for a team that hasn't picked a channel, the notifiable doesn't receive Slack messages.
+When `SlackRoute` returns `nil`, as it does here for a team that hasn't picked a channel, the notifiable doesn't receive Slack messages.
 
-`Route::channel` takes a channel ID, such as `C0123ABCDEF`, or a name, such as `#ops`. Prefer IDs, because they still work after someone renames the channel. You'll find a channel's ID at the bottom of its details in Slack. Passing a user ID, such as `U0123ABCDEF`, posts to that user's direct messages with your app once you enable the **Messages Tab** under **App Home** in your Slack app's settings.
+`slack.RouteChannel` takes a channel ID, such as `C0123ABCDEF`, or a name, such as `#ops`. Prefer IDs, because they still work after someone renames the channel. You'll find a channel's ID at the bottom of its details in Slack. Passing a user ID, such as `U0123ABCDEF`, posts to that user's direct messages with your app once you enable the **Messages Tab** under **App Home** in your Slack app's settings.
 
-If you don't need to pick channels dynamically or manage a bot token, you can route notifications to a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead using `Route::webhook`. This is useful for letting customers paste a webhook URL into their notification settings, or for posting internal alerts without configuring `SLACK_BOT_TOKEN`:
+If you don't need to pick channels dynamically or manage a bot token, you can route notifications to a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead using `slack.RouteWebhook`. This is useful for letting customers paste a webhook URL into their notification settings, or for posting internal alerts without configuring `SLACK_BOT_TOKEN`:
 
-```rust
-use laravel::notification::ReceivesSlack;
-use laravel::slack::Route;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-impl ReceivesSlack for Team {
-    fn slack_route(&self) -> Option<Route> {
-        self.slack_webhook_url.as_deref().map(Route::webhook)
-    }
+func (t *Team) SlackRoute() *slack.Route {
+	if t.SlackWebhookURL != "" {
+		return slack.RouteWebhook(t.SlackWebhookURL)
+	}
+	return nil
 }
 ```
 
@@ -126,72 +125,79 @@ SLACK_CLIENT_ID=1234567890.1234567890
 SLACK_CLIENT_SECRET=your-client-secret
 ```
 
-Laravel reads both values into your `slack` configuration so `slack::authorize_url` and `slack::install` use them automatically.
+Laravel reads both values into your `slack` configuration so `slack.AuthorizeURL` and `slack.Install` use them automatically.
 
 <a name="adding-the-app-to-a-workspace"></a>
 #### Adding the app to a workspace
 
 Two handlers add the app: one that sends the customer to Slack, and one that Slack sends them back to. The first stores a random `state` in the session, and the second checks it, so another site can't connect its own workspace to your customer's team.
 
-Suppose each user has a `team_id` column and your `Team` model defines a nullable `slack_channel_id` column along with an [encrypted](encryption.md#encrypting-model-columns) `slack_bot_token: Option<Encrypted<String>>` column. `slack::authorize_url` builds Slack's consent screen URL with your client ID, the requested scopes, and the `state`. After the customer approves your app, `slack::install` exchanges the code Slack sends back for the workspace's bot token and the channel the customer picked, and the callback stores both on the team:
+Suppose each user has a `TeamID` column and your `Team` model defines a nullable `SlackChannelID` column along with an [encrypted](encryption.md#encrypting-model-columns) `SlackBotToken *string` column. `slack.AuthorizeURL` builds Slack's consent screen URL with your client ID, the requested scopes, and the `state`. After the customer approves your app, `slack.Install` exchanges the code Slack sends back for the workspace's bot token and the channel the customer picked, and the callback stores both on the team:
 
-```rust
-use laravel::auth::Authenticated;
-use laravel::model::update;
-use laravel::prelude::*;
-use laravel::slack;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/slack"
+	"github.com/deonthomasgy/laravel-go/framework/support/str"
+)
 
-pub async fn connect(session: Session) -> laravel::Result<Redirect> {
-    let state = laravel::str::random(40);
+func Connect(r *httpx.Request) *httpx.Response {
+	state := str.Random(40)
 
-    session.put("slack_state", &state);
+	r.Session().Put("slack_state", state)
 
-    Ok(Redirect::to(slack::authorize_url(
-        &state,
-        ["chat:write", "incoming-webhook"],
-    )?))
+	url, _ := slack.AuthorizeURL(state, []string{"chat:write", "incoming-webhook"})
+	return httpx.Redirect(url)
 }
 
-#[laravel::query]
-pub struct Callback {
-    code: String,
-    state: String,
+type CallbackQuery struct {
+	Code  string `query:"code"`
+	State string `query:"state"`
 }
 
-pub async fn callback(
-    user: Authenticated<User>,
-    session: Session,
-    Query(Callback { code, state: sent }): Query<Callback>,
-) -> laravel::Result<Redirect> {
-    let state = session.pull::<String>("slack_state");
-    laravel::abort_unless(state.as_deref() == Some(sent.as_str()), 403)?;
+func Callback(r *httpx.Request) *httpx.Response {
+	var query CallbackQuery
+	r.BindQuery(&query)
 
-    let installation = slack::install(&code).await?;
+	state, _ := r.Session().Pull("slack_state").(string)
+	if state != query.State {
+		return httpx.JSONError("Invalid state", 403)
+	}
 
-    let mut team = Team::find_or_fail(user.team_id).await?;
+	installation, err := slack.Install(r.Context(), query.Code)
+	if err != nil {
+		return httpx.JSONError(err.Error(), 500)
+	}
 
-    update!(team {
-        slack_channel_id: installation.webhook.map(|webhook| webhook.channel_id),
-        slack_bot_token: installation.bot_token,
-    })
-    .await?;
+	user := auth.User(r)
+	team, _ := models.TeamFindOrFail(user.TeamID)
 
-    Ok(Redirect::to("/settings/notifications"))
+	var channelID string
+	if installation.Webhook != nil {
+		channelID = installation.Webhook.ChannelID
+	}
+
+	team.Update(map[string]any{
+		"slack_channel_id": channelID,
+		"slack_bot_token":  installation.BotToken,
+	})
+
+	return httpx.Redirect("/settings/notifications")
 }
 ```
 
 When the customer cancels, Slack sends them back with an `error` query parameter instead of a `code`, so the callback responds with a `400`.
 
-Register both handlers in `routes::web` for authenticated users so the session middleware is active. Assuming the handlers live in `http::handlers::slack_app`:
+Register both handlers in `routes.Web` for authenticated users so the session middleware is active. Assuming the handlers live in `handlers.SlackApp`:
 
-```rust
-use laravel::auth::Authenticate;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/routing"
 
-pub fn routes(route: &mut Router) {
-    route.middleware(Authenticate).group(|route| {
-        route.get("/slack/connect", slack_app::connect);
-        route.get("/slack/callback", slack_app::callback);
-    });
+func RegisterRoutes(route *routing.Router) {
+	route.Use(middleware.Authenticate).Group(func(route *routing.Router) {
+		route.Get("/slack/connect", slackapp.Connect)
+		route.Get("/slack/callback", slackapp.Callback)
+	})
 }
 ```
 
@@ -204,33 +210,31 @@ Then link to the first route with an **Add to Slack** button on your team's sett
 <a name="routing-to-an-installation"></a>
 #### Routing to an installation
 
-Once a team has connected their workspace, update your `ReceivesSlack` implementation to authenticate each notification with that team's own bot token rather than the global `SLACK_BOT_TOKEN`. Because `slack_bot_token` is an `Encrypted<String>` column, Laravel decrypts it automatically when the model loads, so you can pass it straight to `.token(...)`:
+Once a team has connected their workspace, update your `ReceivesSlack` implementation to authenticate each notification with that team's own bot token rather than the global `SLACK_BOT_TOKEN`. Because `SlackBotToken` is an `crypt.Encrypted[string]` column, Laravel decrypts it automatically when the model loads, so you can pass it straight to `.token(...)`:
 
-```rust
-use laravel::notification::ReceivesSlack;
-use laravel::slack::Route;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-impl ReceivesSlack for Team {
-    fn slack_route(&self) -> Option<Route> {
-        Some(
-            Route::channel(self.slack_channel_id.as_deref()?)
-                .token(self.slack_bot_token.as_ref()?.as_str()),
-        )
-    }
+func (t *Team) SlackRoute() *slack.Route {
+	if t.SlackChannelID == "" || t.SlackBotToken == "" {
+		return nil
+	}
+
+	return slack.RouteChannel(t.SlackChannelID).Token(t.SlackBotToken)
 }
 ```
 
-Teams often want their messages in another channel later, such as one they pick on your settings page. Store that channel's ID in `slack_channel_id` instead, and ask the team to invite your app to the channel with `/invite @YourApp`. A public channel needs no invitation when the app has the `chat:write.public` scope.
+Teams often want their messages in another channel later, such as one they pick on your settings page. Store that channel's ID in `SlackChannelID` instead, and ask the team to invite your app to the channel with `/invite @YourApp`. A public channel needs no invitation when the app has the `chat:write.public` scope.
 
 <a name="writing-messages"></a>
 ## Writing messages
 
-A notification's `slack` method returns a `slack::Message` initialized with fallback text. Slack displays this text in desktop and mobile notifications and exposes it to screen readers instead of blocks, so keep it aligned with your block content:
+A notification's `slack` method returns a `slack.Message` initialized with fallback text. Slack displays this text in desktop and mobile notifications and exposes it to screen readers instead of blocks, so keep it aligned with your block content:
 
-```rust
-use laravel::slack::Message;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-let message = Message::new("Invoice #42 was paid by Taylor");
+message := slack.NewMessage("Invoice #42 was paid by Taylor")
 ```
 
 <a name="text-and-escaping"></a>
@@ -238,30 +242,33 @@ let message = Message::new("Invoice #42 was paid by Taylor");
 
 Slack reads `&`, `<`, and `>` as markup. For example, `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel escapes these characters in every string you give a message, so a customer who names themselves `<!channel>` can't notify your whole channel. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
 
-To send mentions, links, and dates, build `slack::Markdown`, which Laravel sends as it is:
+To send mentions, links, and dates, build `slack.Markdown`, which Laravel sends as it is:
 
 | Function | Returns |
 | --- | --- |
-| `slack::markdown!("*{}* paid", name)` | Markdown formatted like `format!` that escapes interpolated arguments unless they are `Markdown` |
-| `slack::mention(user_id)` | A mention that notifies the user, as in `<@U0123ABCDEF>` |
-| `slack::link(url, label)` | A link with an escaped label |
-| `slack::date(timestamp)` | A date and time that each reader sees in their own time zone |
-| `Markdown::raw(markup)` | Markup you write yourself, such as `<!here>` |
+| `slack.Markdown("*%s* paid", name)` | Markdown formatted like `format!` that escapes interpolated arguments unless they are `Markdown` |
+| `slack.Mention(userID)` | A mention that notifies the user, as in `<@U0123ABCDEF>` |
+| `slack.Link(url, label)` | A link with an escaped label |
+| `slack.Date(timestamp)` | A date and time that each reader sees in their own time zone |
+| `slack.RawMarkdown(markup)` | Markup you write yourself, such as `<!here>` |
 
 Combine them with `markdown!`:
 
-```rust
-use laravel::slack;
+```go
+import (
+	"time"
+	"github.com/deonthomasgy/laravel-go/framework/slack"
+)
 
-let text = slack::markdown!(
-    "{} deployed {} at {}",
-    slack::mention("U0123ABCDEF"),
-    slack::link("https://forge.test", "forge.test"),
-    slack::date(laravel::now()),
-);
+text := slack.Markdown(
+	"%s deployed %s at %s",
+	slack.Mention("U0123ABCDEF"),
+	slack.Link("https://forge.test", "forge.test"),
+	slack.Date(time.Now()),
+)
 ```
 
-Never pass text that users wrote to `Markdown::raw`.
+Never pass text that users wrote to `slack.RawMarkdown`.
 
 <a name="blocks"></a>
 ### Blocks
@@ -270,24 +277,24 @@ Never pass text that users wrote to `Markdown::raw`.
 
 Chain block methods on `Message` to stack [Block Kit elements](https://docs.slack.dev/reference/block-kit/block-elements) in order from top to bottom:
 
-```rust
-use laravel::slack::{Button, Image, Message, Section};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-let message = Message::new("Invoice #42 was paid")
-    .header("Invoice paid")
-    .section(
-        Section::new("Taylor paid invoice *#42*.")
-            .field("Amount", "$1,200")
-            .field("Plan", "Pro")
-            .accessory(Image::new("https://example.com/avatars/taylor.png", "Taylor")),
-    )
-    .divider()
-    .image("https://example.com/charts/revenue.png", "Revenue this month")
-    .actions([
-        Button::link("View invoice", "https://example.com/invoices/42").primary(),
-        Button::link("Billing", "https://example.com/billing"),
-    ])
-    .context(["Sent by Example"]);
+message := slack.NewMessage("Invoice #42 was paid").
+	Header("Invoice paid").
+	Section(
+		slack.NewSection("Taylor paid invoice *#42*.").
+			Field("Amount", "$1,200").
+			Field("Plan", "Pro").
+			Accessory(slack.NewImage("https://example.com/avatars/taylor.png", "Taylor")),
+	).
+	Divider().
+	Image("https://example.com/charts/revenue.png", "Revenue this month").
+	Actions(
+		slack.NewButton("View invoice").Link("https://example.com/invoices/42").Primary(),
+		slack.NewButton("Billing").Link("https://example.com/billing"),
+	).
+	Context("Sent by Example")
 ```
 
 | Method | Adds |
@@ -295,33 +302,33 @@ let message = Message::new("Invoice #42 was paid")
 | `header(text)` | Large, bold, plain text |
 | `section(section)` | A `Section`, or text for one |
 | `divider()` | A line between blocks |
-| `image(url, alt_text)` | An image |
+| `Image(url, altText)` | An image |
 | `actions(elements)` | Buttons and menus side by side |
 | `context(elements)` | Small text and images |
-| `block(block)` | Any block, including a `serde_json::Value` for blocks without a builder, such as `rich_text` |
+| `block(block)` | Any block, including a `map[string]any` for blocks without a builder, such as `RichText` |
 
-A `Section` can contain markdown text, up to ten two-column fields, and a single accessory element (a button, menu, or image). `actions` and `context` accept an array of homogeneous elements, or a tuple when mixing element types (such as `.context((Image::new(avatar_url, "Taylor"), "Deployed by Taylor"))`).
+A `Section` can contain markdown text, up to ten two-column fields, and a single accessory element (a button, menu, or image). `actions` and `context` accept an array of homogeneous elements, or a tuple when mixing element types (such as `.Context(slack.NewImage(avatarURL, "Taylor"), "Deployed by Taylor")`).
 
-Use `Button::link(label, url)` to open a URL and `Button::action(label, action)` to trigger an [interactive action](#writing-actions). Chain `.primary()` for a green button, `.danger()` for a red button, and `.confirm("Refund $1,200?")` to require confirmation before firing the action.
+Use `slack.NewButton(label).Link(url)` to open a URL and `slack.NewButton(label).Action(action)` to trigger an [interactive action](#writing-actions). Chain `.primary()` for a green button, `.danger()` for a red button, and `.confirm("Refund $1,200?")` to require confirmation before firing the action.
 
 > [!NOTE]
-> To inspect a message's layout while designing it, print `message.builder_url()`, which opens Slack's Block Kit Builder preloaded with your blocks.
+> To inspect a message's layout while designing it, print `message.BuilderURL()`, which opens Slack's Block Kit Builder preloaded with your blocks.
 
 <a name="message-options"></a>
 ### Message options
 
-Beyond blocks, `Message` supports options for threading and link previews: call `thread(ts)` to reply inside an existing thread, `reply_broadcast()` to also echo the reply to the channel, and `unfurl_links(false)` or `unfurl_media(false)` to disable automatic previews.
+Beyond blocks, `Message` supports options for threading and link previews: call `thread(ts)` to reply inside an existing thread, `ReplyBroadcast()` to also echo the reply to the channel, and `UnfurlLinks(false)` or `UnfurlMedia(false)` to disable automatic previews.
 
-To post under another name or icon, such as a "Deploy bot" with a rocket, call `username(name)`, `icon_emoji(":rocket:")`, or `icon_url(url)`. These need the `chat:write.customize` scope, and webhooks ignore them:
+To post under another name or icon, such as a "Deploy bot" with a rocket, call `username(name)`, `IconEmoji(":rocket:")`, or `IconURL(url)`. These need the `chat:write.customize` scope, and webhooks ignore them:
 
-```rust
-use laravel::slack::Message;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-Message::new("Deploy finished.")
-    .thread(&self.thread_ts)
-    .unfurl_links(false)
-    .username("Deploy bot")
-    .icon_emoji(":rocket:")
+slack.NewMessage("Deploy finished.").
+	Thread(n.ThreadTS).
+	UnfurlLinks(false).
+	Username("Deploy bot").
+	IconEmoji(":rocket:")
 ```
 
 <a name="slacks-limits"></a>
@@ -329,7 +336,7 @@ Message::new("Deploy finished.")
 
 Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel checks each message against these limits before it sends anything, so a message over a limit fails in your tests rather than only in production.
 
-When Slack refuses a message for another reason, the send fails with Slack's error, such as `channel_not_found` or `not_in_channel`.
+When Slack refuses a message for another reason, the send fails with Slack's error, such as `ChannelNotFound` or `NotInChannel`.
 
 <a name="buttons-and-menus"></a>
 ## Buttons and menus
@@ -339,152 +346,152 @@ Some messages ask for a response, such as a payment alert with a **Refund** butt
 <a name="receiving-interactions"></a>
 ### Receiving interactions
 
-You only need to configure an interaction endpoint if your Slack messages include interactive action buttons (`Button::action`) or menus. If you only send one-way notifications or link buttons (`Button::link`), you can skip this setup.
+You only need to configure an interaction endpoint if your Slack messages include interactive action buttons (`slack.NewButton(value).Action`) or menus. If you only send one-way notifications or link buttons (`slack.NewButton(value).Link`), you can skip this setup.
 
-1. Add a route for `slack::interactions` to `routes::api`, whose routes skip CSRF protection:
+1. Add a route for `slack.Interactions` to `routes.API`, whose routes skip CSRF protection:
 
-    ```rust
-    use laravel::slack;
+    ```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-    pub fn routes(route: &mut Router) {
-        route.post("/slack/interactions", slack::interactions);
-    }
-    ```
+func RegisterRoutes(route *routing.Router) {
+	route.Post("/slack/interactions", slack.Interactions)
+}
+```
 
-2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If **Socket Mode** is enabled, turn it off under **Settings** first, because `slack::interactions` receives requests over HTTP.
+2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If **Socket Mode** is enabled, turn it off under **Settings** first, because `slack.Interactions` receives requests over HTTP.
 3. Copy the **Signing Secret** from **Basic Information** into `SLACK_SIGNING_SECRET`.
 
-Slack expects a response within three seconds, so `slack::interactions` queues each action and responds immediately. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development to execute actions synchronously during the request.
+Slack expects a response within three seconds, so `slack.Interactions` queues each action and responds immediately. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development to execute actions synchronously during the request.
 
 <a name="writing-actions"></a>
 ### Writing actions
 
-An action is a serializable struct with `#[slack::action]` on the `impl` defining its async `handle` method. Actions are discovered automatically by Laravel as long as their module is declared in `src/lib.rs`, so you can define an action right alongside the notification that renders its button (for example, in `src/notifications/`), or group them into a dedicated `src/slack/` module as your application grows.
+An action is a serializable struct with `// slack.Action` on the method set defining its asynchronous `handle` method. Actions are discovered automatically by Laravel as long as their module is declared in `main.go`, so you can define an action right alongside the notification that renders its button (for example, in `src/notifications/`), or group them into a dedicated `src/slack/` module as your application grows.
 
-For example, suppose your users table has nullable `slack_id` and `is_admin` columns, and your invoices table has a nullable `refunded_at` column. This action refunds an invoice when an admin clicks its button:
+For example, suppose your users table has nullable `SlackID` and `IsAdmin` columns, and your invoices table has a nullable `RefundedAt` column. This action refunds an invoice when an admin clicks its button:
 
-```rust
-use laravel::model::update;
-use laravel::slack::{self, Interaction};
-use serde::{Deserialize, Serialize};
+```go
+import (
+	"context"
+	"github.com/deonthomasgy/laravel-go/framework/slack"
+	"time"
+)
 
-#[derive(Serialize, Deserialize)]
-pub struct Refund {
-    pub invoice_id: i64,
+type Refund struct {
+	InvoiceID int64 `json:"invoice_id"`
 }
 
-#[slack::action]
-impl Refund {
-    async fn handle(self, interaction: &Interaction) -> laravel::Result<()> {
-        let user = User::first_where(User::slack_id.eq(interaction.user_id())).await?;
+func (r Refund) Handle(ctx context.Context, interaction *slack.Interaction) error {
+	user, _ := models.UserFirstWhere("slack_id", interaction.UserID())
 
-        let Some(user) = user else {
-            return interaction.reply("Connect your Slack account to refund invoices.").await;
-        };
+	if user == nil {
+		return interaction.Reply("Connect your Slack account to refund invoices.")
+	}
 
-        if !user.is_admin {
-            return interaction.reply("Only admins can refund invoices.").await;
-        }
+	if !user.IsAdmin {
+		return interaction.Reply("Only admins can refund invoices.")
+	}
 
-        let mut invoice = Invoice::find_or_fail(self.invoice_id).await?;
+	invoice, _ := models.InvoiceFindOrFail(r.InvoiceID)
+	invoice.Update(map[string]any{"refunded_at": time.Now()})
 
-        update!(invoice { refunded_at: laravel::now() }).await?;
+	message := slack.Markdown(
+		"Invoice #%d refunded by %s",
+		r.InvoiceID,
+		slack.Mention(interaction.UserID()),
+	)
 
-        let message = slack::markdown!(
-            "Invoice #{} refunded by {}",
-            self.invoice_id,
-            slack::mention(interaction.user_id()),
-        );
-
-        interaction.update(message).await
-    }
+	return interaction.Update(message)
 }
 ```
 
 Put the action in a button, and Slack sends it back with each click:
 
-```rust
-use laravel::slack::Button;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-Button::action("Refund", Refund { invoice_id: 42 }).danger().confirm("Refund $1,200?")
+slack.NewButton("Refund").Action(Refund{InvoiceID: 42}).Danger().Confirm("Refund $1,200?")
 ```
 
-`handle` takes `self`, and optionally an `&Interaction`, `Inject<T>` services, and `Section<T>` config sections. It returns `()` or `laravel::Result<()>`.
+`handle` takes `self`, and optionally an `&Interaction`, `Inject<T>` services, and `Section<T>` config sections. It returns `()` or `error`.
 
 The message stores the action's fields, so keep them to IDs and load the rest in `handle`. Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `handle` that the person who clicked may do what the action does, as `Refund` does above.
 
-Because actions run as [queued jobs](queues.md), `#[slack::action]` accepts the same options as [`#[job]`](queues.md#job-options), such as `queue`, `tries`, and a stable `name`:
+Because actions run as [queued jobs](queues.md), `// slack.Action` accepts the same options as [`// job.Job`](queues.md#job-options), such as `queue`, `tries`, and a stable `name`:
 
-```rust
-#[slack::action(name = "refund", queue = "slack", tries = 3)]
-impl Refund {
-    async fn handle(self, interaction: &Interaction) -> laravel::Result<()> {
-        // ...
-    }
+```go
+func (Refund) ActionConfig() slack.ActionConfig {
+	return slack.ActionConfig{
+		Name:  "refund",
+		Queue: "slack",
+		Tries: 3,
+	}
+}
+
+func (r Refund) Handle(ctx context.Context, interaction *slack.Interaction) error {
+	// ...
+	return nil
 }
 ```
 
 > [!NOTE]
-> To populate a user's `slack_id`, most apps either look it up by email using Slack's [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) Web API method (which requires the `users:read.email` bot scope) and cache the ID on the user, or store it when a user connects their Slack account via OAuth.
+> To populate a user's `SlackID`, most apps either look it up by email using Slack's [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) Web API method (which requires the `users:read.email` bot scope) and cache the ID on the user, or store it when a user connects their Slack account via OAuth.
 
 <a name="menus"></a>
 ### Menus
 
-You can add interactive menus inside an `actions` block or attach one beside a section's text with `Section::accessory`.
+You can add interactive menus inside an `actions` block or attach one beside a section's text with `Section.Accessory`.
 
-A `Select` displays a dropdown of up to 100 custom options bound to actions of the same type, dispatching the chosen option's action when selected. For example, suppose your application defines a `SetPriority` action with an `incident_id` and a `Level` enum:
+A `Select` displays a dropdown of up to 100 custom options bound to actions of the same type, dispatching the chosen option's action when selected. For example, suppose your application defines a `SetPriority` action with an `IncidentID` and a `Level` enum:
 
-```rust
-use laravel::slack::{Message, Select};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-let priority = Select::new("Set priority")
-    .option("Low", SetPriority { incident_id: 7, level: Level::Low })
-    .option("High", SetPriority { incident_id: 7, level: Level::High });
+priority := slack.NewSelect("Set priority").
+	Option("Low", SetPriority{IncidentID: 7, Level: "Low"}).
+	Option("High", SetPriority{IncidentID: 7, Level: "High"})
 
-Message::new("Incident #7 opened").actions([priority])
+slack.NewMessage("Incident #7 opened").Actions(priority)
 ```
 
-When you want a compact "⋯" button instead of a full dropdown, use `Overflow` with up to five options. It pairs naturally with `Section::accessory` for secondary actions:
+When you want a compact "⋯" button instead of a full dropdown, use `Overflow` with up to five options. It pairs naturally with `Section.Accessory` for secondary actions:
 
-```rust
-use laravel::slack::{Overflow, Section};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-let menu = Overflow::new()
-    .option(
-        "Acknowledge",
-        ManageIncident { incident_id: 7, action: IncidentAction::Acknowledge },
-    )
-    .option("Close", ManageIncident { incident_id: 7, action: IncidentAction::Close });
+menu := slack.NewOverflow().
+	Option("Acknowledge", ManageIncident{IncidentID: 7, Action: "Acknowledge"}).
+	Option("Close", ManageIncident{IncidentID: 7, Action: "Close"})
 
-Section::new("Incident *#7*: API latency spike").accessory(menu)
+slack.NewSection("Incident *#7*: API latency spike").Accessory(menu)
 ```
 
 To let someone pick from the workspace's users, use `UsersSelect` with the action to dispatch:
 
-```rust
-use laravel::slack::{Message, UsersSelect};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-Message::new("Incident #7 opened").actions([
-    UsersSelect::new("Assign to...", AssignIncident { incident_id: 7 }),
-])
+slack.NewMessage("Incident #7 opened").Actions(
+	slack.NewUsersSelect("Assign to...", AssignIncident{IncidentID: 7}),
+)
 ```
 
-Inside your action's `handle` method, call `interaction.selected_user()` to read the chosen user's Slack ID:
+Inside your action's `handle` method, call `interaction.SelectedUser()` to read the chosen user's Slack ID:
 
-```rust
-if let Some(slack_user_id) = interaction.selected_user() {
-    // Assign the incident...
+```go
+if userID := interaction.SelectedUser(); userID != "" {
+	// Assign the incident...
 }
 ```
 
-Similarly, `ConversationsSelect` lets someone pick a Slack channel or conversation from the workspace, and `interaction.selected_conversation()` returns the chosen conversation ID inside `handle`:
+Similarly, `ConversationsSelect` lets someone pick a Slack channel or conversation from the workspace, and `interaction.SelectedConversation()` returns the chosen conversation ID inside `handle`:
 
-```rust
-use laravel::slack::{ConversationsSelect, Message};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-Message::new("Incident #7 opened").actions([
-    ConversationsSelect::new("Forward to channel...", ForwardIncident { incident_id: 7 }),
-])
+slack.NewMessage("Incident #7 opened").Actions(
+	slack.NewConversationsSelect("Forward to channel...", ForwardIncident{IncidentID: 7}),
+)
 ```
 
 <a name="replying-to-the-user"></a>
@@ -494,27 +501,25 @@ Message::new("Incident #7 opened").actions([
 
 To send an ephemeral message visible only to the user who clicked the button or menu, call `reply`:
 
-```rust
-interaction.reply("Only admins can refund invoices.").await?;
+```go
+interaction.Reply("Only admins can refund invoices.")
 ```
 
-To replace the original message containing the button or menu, call `update`. Both `reply` and `update` accept plain text, `slack::Markdown`, or a full `slack::Message` with blocks:
+To replace the original message containing the button or menu, call `update`. Both `reply` and `update` accept plain text, `slack.Markdown`, or a full `slack.Message` with blocks:
 
-```rust
-use laravel::slack::{Message, Section};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/slack"
 
-interaction
-    .update(
-        Message::new("Invoice #42 refunded")
-            .section(Section::new("Invoice *#42* has been refunded.")),
-    )
-    .await?;
+interaction.Update(
+	slack.NewMessage("Invoice #42 refunded").
+		Section(slack.NewSection("Invoice *#42* has been refunded.")),
+)
 ```
 
 To remove the original message altogether, call `delete`:
 
-```rust
-interaction.delete().await?;
+```go
+interaction.Delete()
 ```
 
 Slack permits up to five replies per interaction within 30 minutes; after that window, send a regular notification instead.
@@ -522,26 +527,29 @@ Slack permits up to five replies per interaction within 30 minutes; after that w
 <a name="testing"></a>
 ## Testing
 
-In tests, you can verify that Slack notifications are sent with the expected content without posting to a real workspace. The [notification fake](notifications.md#testing) records Slack messages alongside other channels, and `message::<Slack>()` returns the built message:
+In tests, you can verify that Slack notifications are sent with the expected content without posting to a real workspace. The [notification fake](notifications.md#testing) records Slack messages alongside other channels, and `ToSlack(team)` returns the built message:
 
-```rust
-use laravel::model::create;
-use laravel::notification::{self, Slack};
-use laravel::testing::prelude::*;
+```go
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/notifications"
+	"github.com/deonthomasgy/laravel-go/framework/slack"
+)
 
-#[laravel::test]
-async fn deploying_notifies_the_team(app: Application) -> laravel::Result<()> {
-    let team = create!(Team { name: "Forge", slack_channel_id: "C0123ABCDEF" }).await?;
+func TestDeployingNotifiesTeam(t *testing.T, app *foundation.Application) {
+	team := models.TeamCreate(models.Team{Name: "Forge", SlackChannelID: "C0123ABCDEF"})
 
-    let notifications = notification::fake();
+	fake := notifications.Fake()
 
-    app.post(format!("/teams/{}/deployments", team.id)).await.assert_ok();
+	app.Post(fmt.Sprintf("/teams/%d/deployments", team.ID)).AssertStatus(200)
 
-    notifications.assert_sent_to_where::<Deployed>(&team, |sent| {
-        sent.message::<Slack>().is_some_and(|message| message.text().contains("was deployed"))
-    });
-
-    Ok(())
+	fake.AssertSentTo(team, func(n Deployed) bool {
+		msg := n.ToSlack(team)
+		return msg != nil && strings.Contains(msg.Text, "was deployed")
+	})
 }
 ```
 

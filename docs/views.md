@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Views
 
@@ -28,7 +28,7 @@ Laravel's views are [templates](templates.md) written in [Jinja](https://jinja.p
 
 <html>
     <body>
-        <h1>Hello, {{ name }}</h1>
+        <h1>Hello, {{ .name }}</h1>
     </body>
 </html>
 ```
@@ -43,12 +43,14 @@ New Laravel applications build most of their UI with [Inertia](inertia.md) and R
 
 To create a view, place a file with the `.html` extension in `resources/views`, then return it from a handler with the `view` function:
 
-```rust
-use laravel::prelude::*;
-use laravel::view::View;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+)
 
-pub async fn show() -> View {
-    view("greeting", data! { name => "James" })
+func Show(request *httpx.Request) *httpx.Response {
+    return view.Make("greeting", map[string]any{"name": "James"})
 }
 ```
 
@@ -63,8 +65,8 @@ For a static page that needs no handler logic or data of its own, register it di
 
 Views may be organized into subdirectories under `resources/views`. Use "dot" notation to reference nested views, so `resources/views/admin/profile.html` is rendered as `admin.profile`:
 
-```rust
-view("admin.profile", data! { name => "Taylor" })
+```go
+view.Make("admin.profile", map[string]any{"name": "Taylor"})
 ```
 
 Templates reference other nested views using the same dot notation, such as `{% extends "layouts.app" %}`.
@@ -72,10 +74,10 @@ Templates reference other nested views using the same dot notation, such as `{% 
 <a name="determining-if-a-view-exists"></a>
 ### Determining if a view exists
 
-To check whether a view exists before rendering it, call `laravel::view::exists`. It checks both your application's views and views registered by [packages](#views-from-packages):
+To check whether a view exists before rendering it, call `view.Exists`. It checks both your application's views and views registered by [packages](#views-from-packages):
 
-```rust
-if laravel::view::exists("admin.profile") {
+```go
+if view.Exists("admin.profile") {
     // ...
 }
 ```
@@ -83,18 +85,30 @@ if laravel::view::exists("admin.profile") {
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
 
-Sometimes you need a view's rendered HTML as a string rather than an HTTP response, such as when saving a generated report to [file storage](filesystem.md). Call `render()` to produce an `Html` value, then convert it to a `String` with `into_string()`:
+Sometimes you need a view's rendered HTML as a string rather than an HTTP response, such as when saving a generated report to [file storage](filesystem.md). Call `render()` to produce an `Html` value, then convert it to a `string` with `string(value)`:
 
-```rust
-use laravel::prelude::*;
-use laravel::storage;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+    "github.com/deonthomasgy/laravel-go/framework/storage"
+)
 
-pub async fn store() -> laravel::Result<Redirect> {
-    let html = view("reports.summary", data! { month => "October", orders => 42 }).render()?;
+func Store(request *httpx.Request) *httpx.Response {
+    html, err := view.Make("reports.summary", map[string]any{
+        "month":  "October",
+        "orders": 42,
+    }).Render()
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-    storage::put("reports/october.html", html.into_string()).await?;
+    err = storage.Disk("local").Put(request.Context(), "reports/october.html", html)
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-    Ok(Redirect::to("/reports"))
+    return httpx.Redirect("/reports")
 }
 ```
 
@@ -103,69 +117,86 @@ pub async fn store() -> laravel::Result<Redirect> {
 
 Use the `data!` macro to pass variables to a view. List a local variable to pass it under its own name, or use `name => value` to give it a custom key. Each entry becomes a template variable, so the view below can loop over `users` and render `&#123;&#123; title &#125;&#125;`:
 
-```rust
-use laravel::prelude::*;
-use laravel::view::View;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-use crate::models::User;
+func Index(request *httpx.Request) *httpx.Response {
+    users, err := models.UserAll(request.Context())
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-pub async fn index() -> laravel::Result<View> {
-    let users = User::all().await?;
-
-    Ok(view("users.index", data! { users, title => "Users" }))
+    return view.Make("users.index", map[string]any{
+        "users": users,
+        "title": "Users",
+    })
 }
 ```
 
-You may also pass any struct that derives `Serialize`, and each struct field becomes a variable in the template. Defining a struct is especially helpful when multiple handlers render the same view, because the compiler verifies that every handler supplies all required fields:
+You may also pass any struct that implements `json.Marshaler`, and each struct field becomes a variable in the template. Defining a struct is especially helpful when multiple handlers render the same view, because the compiler verifies that every handler supplies all required fields:
 
-```rust
-#[derive(Serialize)]
-struct UserList {
-    title: &'static str,
-    users: Vec<User>,
+```go
+type UserList struct {
+    Title string        `json:"title"`
+    Users []models.User `json:"users"`
 }
 
-pub async fn index() -> laravel::Result<View> {
-    let users = User::all().await?;
+func Index(request *httpx.Request) *httpx.Response {
+    users, err := models.UserAll(request.Context())
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-    Ok(view("users.index", UserList { title: "Users", users }))
+    return view.Make("users.index", UserList{
+        Title: "Users",
+        Users: users,
+    })
 }
 ```
 
 <a name="sharing-data-with-all-views"></a>
 ### Sharing data with all views
 
-When every view in your application needs the same value, such as your support email address, share it globally inside `with_views` in `src/app.rs`:
+When every view in your application needs the same value, such as your support email address, share it globally inside `view.Configure` in `app/app.go`:
 
-```rust
-use laravel::foundation::ApplicationBuilder;
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+    "github.com/deonthomasgy/laravel-go/framework/config"
+)
 
-pub fn configure() -> ApplicationBuilder {
-    Application::configure()
+func Configure() *foundation.ApplicationBuilder {
+    return foundation.New(func(app *foundation.Application, cfg *config.Config) {
         // ...
-        .with_views(|views, config| {
-            views.share("support_email", config.mail.from.email());
-        })
+        view.Share("support_email", cfg.Get("mail.from.address"))
+    })
 }
 ```
 
 A package may share data with all views by calling `app.views().share(...)` inside its service provider's `register` method.
 
-For data that varies per request, such as the logged-in user, call `laravel::view::share` inside a [middleware](middleware.md). Only views rendered during that request receive the shared value:
+For data that varies per request, such as the logged-in user, call `view.Share` inside a [middleware](middleware.md). Only views rendered during that request receive the shared value:
 
-```rust
-use laravel::http::{Next, Request, Response, middleware};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+)
 
-use crate::models::User;
+func ShareUser(next routing.Handler) routing.Handler {
+    return func(request *httpx.Request) *httpx.Response {
+        user := request.User()
 
-#[middleware]
-pub async fn share_user(request: Request, next: Next) -> laravel::Result<Response> {
-    let user: Option<User> = request.user().await?;
+        view.Share("user", user)
 
-    laravel::view::share("user", user);
-
-    Ok(next.run(request).await)
+        return next(request)
+    }
 }
 ```
 
@@ -174,25 +205,27 @@ When the same variable name is defined in more than one place, Laravel uses the 
 <a name="passing-markup"></a>
 ### Passing markup
 
-Because templates escape every value they output, raw HTML built in your handler would appear as literal text. When you want to render trusted HTML markup, such as a post body converted from Markdown with the [`markdown`](https://docs.rs/markdown) crate, wrap it in `Html::raw` and pass it with `with_html`:
+Because templates escape every value they output, raw HTML built in your handler would appear as literal text. When you want to render trusted HTML markup, such as a post body converted from Markdown with the [`markdown`](https://github.com/yuin/goldmark) package, wrap it in `view.HTML` and pass it with `WithHTML`:
 
-```rust
-use laravel::prelude::*;
-use laravel::view::{Html, View};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/markdown"
+)
 
-use crate::models::Post;
+func Show(request *httpx.Request, post models.Post) *httpx.Response {
+    body := view.HTML(markdown.ToHTML(post.Body))
 
-pub async fn show(post: Post) -> View {
-    let body = Html::raw(markdown::to_html(&post.body));
-
-    view("posts.show", data! { post }).with_html("body", body)
+    return view.Make("posts.show", map[string]any{"post": post}).WithHTML("body", body)
 }
 ```
 
-`markdown::to_html` escapes any raw HTML inside the Markdown input, so this example is safe even for user-authored posts.
+`markdown.ToHTML` escapes any raw HTML inside the Markdown input, so this example is safe even for user-authored posts.
 
 > [!WARNING]
-> Never pass untrusted user input directly to `Html::raw` without escaping or sanitizing it first. Unescaped HTML is rendered as written and can allow cross-site scripting (XSS) attacks.
+> Never pass untrusted user input directly to `view.HTML` without escaping or sanitizing it first. Unescaped HTML is rendered as written and can allow cross-site scripting (XSS) attacks.
 
 <a name="rendering-fragments"></a>
 ## Rendering fragments
@@ -222,35 +255,37 @@ Sometimes a request only needs one section of a page, such as updating a search 
 
 Call `fragment` on the `View` to render only the `results` block:
 
-```rust
-use laravel::prelude::*;
-use laravel::view::View;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-use crate::models::User;
+func Results(request *httpx.Request) *httpx.Response {
+    q := request.Query("q")
+    users, err := models.UserQuery().Where("name", "like", "%"+q+"%").Get(request.Context())
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-#[laravel::query]
-pub struct Search {
-    #[default]
-    q: String,
-    fragment: Option<String>,
-}
-
-pub async fn results(Query(search): Query<Search>) -> laravel::Result<View> {
-    let users = User::query().filter(User::name.contains(&search.q)).get().await?;
-
-    Ok(view("users.index", data! { users }).fragment("results"))
+    return view.Make("users.index", map[string]any{"users": users}).Fragment("results")
 }
 ```
 
-If a single handler serves both full page loads and partial updates, call `fragment_if` to render only the block when a condition is true:
+If a single handler serves both full page loads and partial updates, call `FragmentIf` to render only the block when a condition is true:
 
-```rust
-pub async fn index(Query(search): Query<Search>) -> laravel::Result<View> {
-    let users = User::query().filter(User::name.contains(&search.q)).get().await?;
+```go
+func Index(request *httpx.Request) *httpx.Response {
+    q := request.Query("q")
+    users, err := models.UserQuery().Where("name", "like", "%"+q+"%").Get(request.Context())
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-    let partial = search.fragment.as_deref() == Some("results");
+    partial := request.Query("fragment") == "results"
 
-    Ok(view("users.index", data! { users }).fragment_if(partial, "results"))
+    return view.Make("users.index", map[string]any{"users": users}).FragmentIf(partial, "results")
 }
 ```
 
@@ -266,49 +301,55 @@ Because your application reads views from `resources/views` at runtime rather th
 <a name="views-from-packages"></a>
 ## Views from packages
 
-A [package](packages.md) that provides pages or emails ships its own templates by embedding them in the binary with `laravel::embed!`, then registering them under a namespace via `app.views()` in its service provider:
+A [package](packages.md) that provides pages or emails ships its own templates by embedding them in the binary with `embed.FS`, then registering them under a namespace via `app.views()` in its service provider:
 
-```rust
-use laravel::container::Registrar;
-use laravel::foundation::ServiceProvider;
+```go
+import (
+    "embed"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+)
 
-pub struct BillingServiceProvider;
+//go:embed resources/views
+var views embed.FS
 
-impl ServiceProvider for BillingServiceProvider {
-    fn register(&self, app: &mut Registrar) {
-        app.views().namespace("billing", laravel::embed!("resources/views"));
-    }
+type BillingServiceProvider struct{}
+
+func (s BillingServiceProvider) Register(app *foundation.Application) {
+    view.Namespace("billing", views)
 }
 ```
 
-Package views are referenced with a `namespace::` prefix, so `billing::invoice` resolves to the package's `resources/views/invoice.html`. To override a package's view in your application, place your customized template at `resources/views/vendor/billing/invoice.html`, which Laravel checks before falling back to the package's embedded copy.
+Package views are referenced with a `"namespace/"` prefix, so `"billing/invoice"` resolves to the package's `resources/views/invoice.html`. To override a package's view in your application, place your customized template at `resources/views/vendor/billing/invoice.html`, which Laravel checks before falling back to the package's embedded copy.
 
-`namespace` also accepts a directory path if you want to keep some of your application's own views outside `resources/views`, such as `views.namespace("mail", "resources/mail")` inside `with_views`.
+`namespace` also accepts a directory path if you want to keep some of your application's own views outside `resources/views`, such as `views.namespace("mail", "resources/mail")` inside `view.Configure`.
 
 <a name="other-template-engines"></a>
 ## Other template engines
 
-Laravel renders `.html` templates with [MiniJinja](https://docs.rs/minijinja). To support another file extension such as `.md`, implement `laravel::view::Engine` and register it in a service provider:
+Laravel renders `.html` templates with [Go template engine](https://pkg.go.dev/text/template). To support another file extension such as `.md`, implement `view.Engine` and register it in a service provider:
 
-```rust
-use laravel::container::Registrar;
-use laravel::foundation::ServiceProvider;
-use laravel::view::{Engine, Html, Template};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+    "github.com/deonthomasgy/laravel-go/framework/markdown"
+)
 
-pub struct Markdown;
+type MarkdownEngine struct{}
 
-impl Engine for Markdown {
-    fn render(&self, template: &Template<'_>) -> laravel::Result<Html> {
-        Ok(Html::raw(markdown::to_html(&template.source()?)))
+func (e MarkdownEngine) Render(path string, data any) (string, error) {
+    source, err := view.ReadTemplate(path)
+    if err != nil {
+        return "", err
     }
+    return markdown.ToHTML(source), nil
 }
 
-pub struct MarkdownServiceProvider;
+type MarkdownServiceProvider struct{}
 
-impl ServiceProvider for MarkdownServiceProvider {
-    fn register(&self, app: &mut Registrar) {
-        app.views().engine("md", Markdown);
-    }
+func (s MarkdownServiceProvider) Register(app *foundation.Application) {
+    view.Engine("md", MarkdownEngine{})
 }
 ```
 
@@ -319,24 +360,30 @@ Any view with that extension is then rendered by your engine, so `view("about", 
 
 In your [HTTP tests](testing.md), you may assert which view a response rendered and inspect the data passed to it:
 
-```rust
-use laravel::model::create;
-use laravel::testing::prelude::*;
+```go
+import (
+    "testing"
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-use crate::models::User;
+func TestUsersPageListsUsers(t *testing.T) {
+    app := testing.GetApp()
 
-#[laravel::test]
-async fn the_users_page_lists_users(app: Application) -> laravel::Result<()> {
-    create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    models.UserCreate(app.Context(), models.User{
+        Name:     "Taylor",
+        Email:    "taylor@laravel.com",
+        Password: "password",
+    })
 
-    app.get("/users")
-        .await
-        .assert_view_is("users.index")
-        .assert_view_has("users.0.name", "Taylor")
-        .assert_view_where("users", |users: Vec<User>| users.len() == 1);
+    resp := testing.Get(app, "/users")
 
-    Ok(())
+    resp.AssertViewIs("users.index")
+    resp.AssertViewHas("users.0.name", "Taylor")
+    resp.AssertViewWhere("users", func(users []models.User) bool {
+        return len(users) == 1
+    })
 }
 ```
 
-`assert_view_has`, `assert_view_missing`, `assert_view_present`, and `assert_view_where` support "dot" notation and inspect the data passed directly to `view(...)` (not data [shared](#sharing-data-with-all-views) globally). To assert on the rendered HTML output itself, use `assert_see`.
+`AssertViewHas`, `AssertViewMissing`, `AssertViewPresent`, and `AssertViewWhere` support "dot" notation and inspect the data passed directly to `view(...)` (not data [shared](#sharing-data-with-all-views) globally). To assert on the rendered HTML output itself, use `AssertSee`.

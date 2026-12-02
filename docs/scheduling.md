@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Task Scheduling
 
@@ -34,64 +34,59 @@ Laravel's scheduler lets you express your entire schedule fluently in applicatio
 <a name="defining-schedules"></a>
 ## Defining schedules
 
-New applications define their schedule in `src/console/mod.rs` using the `#[schedule::tasks]` attribute, which Laravel discovers automatically. For example, this schedule calls an async function every day at midnight to prune a table:
+New applications define their schedule in `console/console.go` using the `func Schedule(s *schedule.Schedule)` attribute, which Laravel discovers automatically. For example, this schedule calls an asynchronous function every day at midnight to prune a table:
 
-```rust
-use laravel::db;
-use laravel::schedule::{self, Schedule};
+```go
+import (
+	"context"
+	"github.com/deonthomasgy/laravel-go/framework/db"
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+)
 
-#[schedule::tasks]
-fn schedule(schedule: &mut Schedule) {
-    schedule.call(prune_recent_users).daily();
+func Schedule(s *schedule.Schedule) {
+	s.Call(PruneRecentUsers).Daily()
 }
 
-async fn prune_recent_users() -> laravel::Result<()> {
-    db::table("recent_users").delete().await?;
-
-    Ok(())
+func PruneRecentUsers(ctx context.Context) error {
+	return db.Table("recent_users").Delete(ctx)
 }
 ```
 
-Scheduled callbacks can be async functions or closures returning `()` or `laravel::Result<()>`. They may also accept injected services via `Inject<T>` and [config sections](configuration.md#your-own-config-sections) via `Section<T>`, resolved fresh on each run inside a new [application context](context.md):
+Scheduled callbacks can be asynchronous functions or closures returning `()` or `error`. They may also accept injected services via `Inject<T>` and [config sections](configuration.md#your-own-config-sections) via `Section<T>`, resolved fresh on each run inside a new [application context](context.md):
 
-```rust
-use laravel::config::Section;
-use laravel::container::Inject;
-use laravel::schedule::{self, Schedule};
+```go
+import (
+	"context"
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+	"github.com/deonthomasgy/laravel-go/framework/config"
+	"github.com/deonthomasgy/laravel-go/app/services"
+	"github.com/deonthomasgy/laravel-go/app/config/billing"
+)
 
-use crate::config::billing::Billing;
-use crate::services::BillingService;
-
-#[schedule::tasks]
-fn schedule(schedule: &mut Schedule) {
-    schedule.call(sync_invoices).hourly();
+func Schedule(s *schedule.Schedule) {
+	s.Call(SyncInvoices).Hourly()
 }
 
-async fn sync_invoices(
-    billing: Inject<BillingService>,
-    config: Section<Billing>,
-) -> laravel::Result<()> {
-    billing.sync_due_invoices(&config.account_id).await?;
-
-    Ok(())
+func SyncInvoices(ctx context.Context, billing *services.BillingService, conf *billing.Config) error {
+	return billing.SyncDueInvoices(ctx, conf.AccountID)
 }
 ```
 
 When your schedule definition itself depends on configuration, the `schedule` function may also accept `&Config` as a second parameter:
 
-```rust
-use laravel::config::Config;
-use laravel::schedule::{self, Schedule};
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/config"
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+	"github.com/deonthomasgy/laravel-go/app/config/billing"
+)
 
-use crate::config::billing::Billing;
+func Schedule(s *schedule.Schedule, conf *config.Config) {
+	billing := conf.Section(&billing.Config{})
 
-#[schedule::tasks]
-fn schedule(schedule: &mut Schedule, config: &Config) {
-    let billing = config.section::<Billing>();
-
-    if billing.sync_enabled {
-        schedule.call(sync_invoices).daily_at(&billing.sync_at);
-    }
+	if billing.SyncEnabled {
+		s.Call(SyncInvoices).DailyAt(billing.SyncAt)
+	}
 }
 ```
 
@@ -100,28 +95,29 @@ fn schedule(schedule: &mut Schedule, config: &Config) {
 
 In addition to callbacks, you can schedule [console commands](console.md#writing-commands) and external programs. `command` runs one of your application's commands in a fresh process. Write the command line as you would in a terminal; the scheduler splits arguments using shell-style quoting without invoking a shell, so variables such as `$HOME` and globs such as `*` are passed literally:
 
-```rust
-schedule.command("emails:send Taylor --force").daily_at("08:00");
+```go
+s.Command("emails:send Taylor --force").DailyAt("08:00")
 ```
 
 When an argument is computed at runtime, such as a value from configuration, append it with `args` so spaces, quotes, and `$` require no escaping. Use `exec` to schedule external executables with `args` as well:
 
-```rust
-use laravel::config::Config;
-use laravel::schedule::{self, Schedule};
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/config"
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+)
 
-#[schedule::tasks]
-fn schedule(schedule: &mut Schedule, config: &Config) {
-    schedule.command("backup:run --disk").args([&config.filesystems.default]).daily();
+func Schedule(s *schedule.Schedule, conf *config.Config) {
+	s.Command("backup:run --disk").Args(conf.Filesystems.Default).Daily()
 
-    schedule.exec("node").args(["scripts/report.js"]).hourly();
+	s.Exec("node").Args("scripts/report.js").Hourly()
 }
 ```
 
 To run a command through a shell with pipes or redirects, use `shell`:
 
-```rust
-schedule.shell("node scripts/report.js | gzip > storage/report.gz").daily();
+```go
+s.Shell("node scripts/report.js | gzip > storage/report.gz").Daily()
 ```
 
 Only pass trusted command strings to `shell`, never user input. All scheduled processes execute with your application's base path as their working directory.
@@ -131,27 +127,24 @@ Only pass trusted command strings to `shell`, never user input. All scheduled pr
 
 Because callbacks run inside the `schedule:run` process, a deploy or crash can interrupt long-running work. For tasks that take more than a few seconds, schedule a [queued job](queues.md) with `job` so a queue worker processes it in the background:
 
-```rust
-use laravel::schedule::{self, Schedule, Weekday};
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+	"github.com/deonthomasgy/laravel-go/app/jobs"
+)
 
-use crate::jobs::SendWeeklyDigest;
-
-#[schedule::tasks]
-fn schedule(schedule: &mut Schedule) {
-    schedule
-        .job(SendWeeklyDigest)
-        .weekly_on(Weekday::Monday, "08:00");
+func Schedule(s *schedule.Schedule) {
+	s.Job(&jobs.SendWeeklyDigest{}).WeeklyOn(schedule.Monday, "08:00")
 }
 ```
 
-Use `on_queue` and `on_connection` to override the job's default queue or queue connection:
+Use `OnQueue` and `OnConnection` to override the job's default queue or queue connection:
 
-```rust
-schedule
-    .job(SendWeeklyDigest)
-    .on_connection("redis")
-    .on_queue("emails")
-    .weekly_on(Weekday::Monday, "08:00");
+```go
+s.Job(&jobs.SendWeeklyDigest{}).
+	OnConnection("redis").
+	OnQueue("emails").
+	WeeklyOn(schedule.Monday, "08:00")
 ```
 
 <a name="running-the-scheduler"></a>
@@ -194,55 +187,57 @@ By default, scheduled tasks run every minute, and all frequencies are evaluated 
 | Method | Schedule |
 | --- | --- |
 | `cron("*/5 8-17 * * MON-FRI")` | A custom five-field cron expression |
-| `every_second()`, `every_five_seconds()`, `every_thirty_seconds()`, and others | Several times within each minute, as [sub-minute tasks](#sub-minute-tasks) describes |
-| `every_minute()` | Every minute |
-| `every_two_minutes()`, `every_five_minutes()`, `every_fifteen_minutes()`, and others | Every few minutes |
-| `hourly()`, `hourly_at(17)` | Every hour, at minute zero or the given minute |
-| `every_two_hours()`, `every_six_hours()`, and others | Every few hours, counting from midnight |
-| `daily()`, `daily_at("13:00")` | Every day, at midnight or the given time |
-| `twice_daily(1, 13)`, `twice_daily_at(1, 13, 15)` | Every day at the two given hours, at minute zero or the given minute |
-| `weekly()`, `weekly_on(Weekday::Monday, "08:00")` | Sunday at midnight, or the given weekday and time |
-| `monthly()`, `monthly_on(4, "15:00")` | The first day at midnight, or the given day and time |
-| `days_of_month([1, 10, 20])` | The given days of the month, at midnight |
-| `twice_monthly(1, 16, "13:00")` | Two days of the month, at the given time |
-| `last_day_of_month("15:00")` | The month's last day, at the given time |
-| `quarterly()`, `quarterly_on(4, "14:00")` | The first day of January, April, July, and October at midnight, or the given day and time of those months |
-| `yearly()`, `yearly_on(6, 1, "17:00")` | January 1st at midnight, or the given month, day, and time |
+| `EverySecond()`, `EveryFiveSeconds()`, `EveryThirtySeconds()`, and others | Several times within each minute, as [sub-minute tasks](#sub-minute-tasks) describes |
+| `EveryMinute()` | Every minute |
+| `EveryTwoMinutes()`, `EveryFiveMinutes()`, `EveryFifteenMinutes()`, and others | Every few minutes |
+| `hourly()`, `HourlyAt(17)` | Every hour, at minute zero or the given minute |
+| `EveryTwoHours()`, `EverySixHours()`, and others | Every few hours, counting from midnight |
+| `daily()`, `DailyAt("13:00")` | Every day, at midnight or the given time |
+| `TwiceDaily(1, 13)`, `TwiceDailyAt(1, 13, 15)` | Every day at the two given hours, at minute zero or the given minute |
+| `weekly()`, `WeeklyOn(schedule.Monday, "08:00")` | Sunday at midnight, or the given weekday and time |
+| `monthly()`, `MonthlyOn(4, "15:00")` | The first day at midnight, or the given day and time |
+| `DaysOfMonth([]int{1, 10, 20})` | The given days of the month, at midnight |
+| `TwiceMonthly(1, 16, "13:00")` | Two days of the month, at the given time |
+| `LastDayOfMonth("15:00")` | The month's last day, at the given time |
+| `quarterly()`, `QuarterlyOn(4, "14:00")` | The first day of January, April, July, and October at midnight, or the given day and time of those months |
+| `yearly()`, `YearlyOn(6, 1, "17:00")` | January 1st at midnight, or the given month, day, and time |
 
-You may narrow a frequency to certain days of the week with `weekdays`, `weekends`, or `mondays` through `sundays`. `days([Weekday::Sunday, Weekday::Wednesday])` picks specific weekdays, and `at("13:00")` sets the time of day. This task runs every Monday at 13:00:
+You may narrow a frequency to certain days of the week with `weekdays`, `weekends`, or `mondays` through `sundays`. `Days([]schedule.Weekday{schedule.Sunday, schedule.Wednesday})` picks specific weekdays, and `at("13:00")` sets the time of day. This task runs every Monday at 13:00:
 
-```rust
-schedule.command("reports:generate").weekly().mondays().at("13:00");
+```go
+s.Command("reports:generate").Weekly().Mondays().At("13:00")
 ```
 
 <a name="additional-constraints"></a>
 ### Additional constraints
 
-Use `between` to run a task only within a specific time window, or `unless_between` to skip it during that window. Both endpoints are inclusive, and windows may span midnight such as `23:00` to `04:00`:
+Use `between` to run a task only within a specific time window, or `UnlessBetween` to skip it during that window. Both endpoints are inclusive, and windows may span midnight such as `23:00` to `04:00`:
 
-```rust
-schedule.command("emails:send").hourly().between("08:00", "17:00");
+```go
+s.Command("emails:send").Hourly().Between("08:00", "17:00")
 ```
 
 Use `environments` to restrict a task to specific [environments](configuration.md#determining-the-current-environment) matching `APP_ENV`:
 
-```rust
-schedule.command("emails:send")
-    .daily()
-    .environments(["staging", "production"]);
+```go
+s.Command("emails:send").
+	Daily().
+	Environments("staging", "production")
 ```
 
-Use `when` to run a task only when an async predicate returns `true`, or `skip` to suppress it when the predicate returns `true`. Predicates return `bool` or `laravel::Result<bool>` and may accept `Inject<T>` services and `Section<T>` config sections. When multiple `when` predicates are attached, all of them must return `true`:
+Use `when` to run a task only when an asynchronous predicate returns `true`, or `skip` to suppress it when the predicate returns `true`. Predicates return `bool` or `(bool, error)` and may accept `Inject<T>` services and `Section<T>` config sections. When multiple `when` predicates are attached, all of them must return `true`:
 
-```rust
-schedule
-    .command("emails:send")
-    .daily()
-    .skip(async || {
-        let today = laravel::now();
+```go
+import (
+	"time"
+)
 
-        today.month() == 12 && today.day() == 25
-    });
+s.Command("emails:send").
+	Daily().
+	Skip(func() bool {
+		today := time.Now()
+		return today.Month() == time.December && today.Day() == 25
+	})
 ```
 
 <a name="timezones"></a>
@@ -250,50 +245,54 @@ schedule
 
 The scheduler evaluates all times in UTC. If a task must follow a local timezone across daylight saving transitions, such as sending a report at 8:00 AM Chicago time all year, schedule both candidate UTC hours and check the local hour in a `when` predicate:
 
-```rust
-schedule
-    .command("reports:send")
-    .twice_daily(13, 14)
-    .when(async || -> laravel::Result<bool> {
-        Ok(laravel::now().in_tz("America/Chicago")?.hour() == 8)
-    });
+```go
+import (
+	"time"
+)
+
+s.Command("reports:send").
+	TwiceDaily(13, 14).
+	When(func() (bool, error) {
+		loc, _ := time.LoadLocation("America/Chicago")
+		return time.Now().In(loc).Hour() == 8, nil
+	})
 ```
 
 <a name="preventing-overlap"></a>
 ## Preventing overlap
 
-By default, scheduled tasks run even if the previous instance is still executing. To skip a run while an earlier one is still in progress, chain `without_overlapping`:
+By default, scheduled tasks run even if the previous instance is still executing. To skip a run while an earlier one is still in progress, chain `WithoutOverlapping`:
 
-```rust
-schedule.command("emails:send").every_minute().without_overlapping();
+```go
+s.Command("emails:send").EveryMinute().WithoutOverlapping()
 ```
 
-`without_overlapping` is especially useful for tasks whose duration varies unpredictably. It acquires a lock in your [cache](cache.md) store while the task runs. Because each `schedule:run` invocation runs in a separate process, configure a shared cache store such as `database` or `redis`; the default `memory` store is local to a single process and cannot coordinate across invocations.
+`WithoutOverlapping` is especially useful for tasks whose duration varies unpredictably. It acquires a lock in your [cache](cache.md) store while the task runs. Because each `schedule:run` invocation runs in a separate process, configure a shared cache store such as `database` or `redis`; the default `memory` store is local to a single process and cannot coordinate across invocations.
 
-If your default cache store is not shared, call `use_cache` to select a shared store for all scheduled tasks. The `database` store requires its [lock table](cache.md#the-database-store):
+If your default cache store is not shared, call `UseCache` to select a shared store for all scheduled tasks. The `database` store requires its [lock table](cache.md#the-database-store):
 
-```rust
-#[schedule::tasks]
-fn schedule(schedule: &mut Schedule) {
-    schedule.use_cache("database");
+```go
+func Schedule(s *schedule.Schedule) {
+	s.UseCache("database")
 
-    schedule.command("emails:send").every_minute().without_overlapping();
+	s.Command("emails:send").EveryMinute().WithoutOverlapping()
 }
 ```
 
-Overlap locks expire automatically after 24 hours so a crashed process cannot block a task indefinitely. To set a shorter expiration, call `without_overlapping_for` with a duration longer than the task's expected maximum runtime:
+Overlap locks expire automatically after 24 hours so a crashed process cannot block a task indefinitely. To set a shorter expiration, call `WithoutOverlappingFor` with a duration longer than the task's expected maximum runtime:
 
-```rust
-use laravel::time::ToSpan;
+```go
+import (
+	"time"
+)
 
-schedule
-    .call(prune_recent_users)
-    .name("prune-recent-users")
-    .every_minute()
-    .without_overlapping_for(10.minutes());
+s.Call(PruneRecentUsers).
+	Name("prune-recent-users").
+	EveryMinute().
+	WithoutOverlappingFor(10 * time.Minute)
 ```
 
-Callbacks using `without_overlapping` must specify a `name` so the scheduler can derive a stable lock key.
+Callbacks using `WithoutOverlapping` must specify a `name` so the scheduler can implementation a stable lock key.
 
 If a crash leaves an overlap lock behind, run `schedule:clear-cache` to clear all overlap locks. Use it only for crash recovery, since it also releases locks held by tasks that are still running:
 
@@ -304,31 +303,40 @@ laravel schedule:clear-cache
 <a name="running-on-one-runner"></a>
 ## Running on one runner
 
-If your application runs `schedule:run` across multiple servers, every server will execute every due task unless coordinated. For example, three servers running the scheduler would each generate your Friday evening report. Chain `on_one_runner` so only one server executes the task for a given minute:
+If your application runs `schedule:run` across multiple servers, every server will execute every due task unless coordinated. For example, three servers running the scheduler would each generate your Friday evening report. Chain `OnOneRunner` so only one server executes the task for a given minute:
 
-```rust
-schedule.command("reports:generate")
-    .fridays()
-    .at("17:00")
-    .on_one_runner();
+```go
+s.Command("reports:generate").
+	Fridays().
+	At("17:00").
+	OnOneRunner()
 ```
 
 The first server to reach the task acquires a cache lock for that minute, causing all other servers to skip it. All servers must share the same cache store as described in [preventing overlap](#preventing-overlap).
 
-Because `on_one_runner` only deduplicates within a single minute, combine it with `without_overlapping` for tasks that may run longer than one minute.
+Because `OnOneRunner` only deduplicates within a single minute, combine it with `WithoutOverlapping` for tasks that may run longer than one minute.
 
 <a name="naming-tasks"></a>
 ### Naming tasks
 
-Servers identify tasks by their name, schedule, and command. Callbacks using `on_one_runner` require an explicit `name` because Go function type names can vary across builds. When scheduling the same callback multiple times with different arguments, assign each registration a unique name:
+Servers identify tasks by their name, schedule, and command. Callbacks using `OnOneRunner` require an explicit `name` because Go function type names can vary across builds. When scheduling the same callback multiple times with different arguments, assign each registration a unique name:
 
-```rust
-for account in [42, 84] {
-    schedule
-        .call(move || async move { tracing::info!(account, "Checking account") })
-        .name(format!("check-account-{account}"))
-        .hourly()
-        .on_one_runner();
+```go
+import (
+	"context"
+	"fmt"
+	"log"
+)
+
+for _, account := range []int{42, 84} {
+	account := account
+	s.Call(func(ctx context.Context) error {
+		log.Printf("Checking account %d", account)
+		return nil
+	}).
+		Name(fmt.Sprintf("check-account-%d", account)).
+		Hourly().
+		OnOneRunner()
 }
 ```
 
@@ -337,10 +345,10 @@ for account in [42, 84] {
 
 Due tasks start in the order they are defined and execute concurrently, so they may finish in any order. When subsequent tasks must wait for an earlier task to complete before starting, mark that task `blocking`:
 
-```rust
-schedule.command("reports:generate").hourly();
-schedule.command("accounts:reconcile").hourly().blocking();
-schedule.command("statements:send").hourly();
+```go
+s.Command("reports:generate").Hourly()
+s.Command("accounts:reconcile").Hourly().Blocking()
+s.Command("statements:send").Hourly()
 ```
 
 Here, `statements:send` waits for `accounts:reconcile` to finish, while `accounts:reconcile` runs concurrently with `reports:generate`. If several steps must always execute strictly in sequence, combine them into a single callback or command.
@@ -350,11 +358,11 @@ Here, `statements:send` waits for `accounts:reconcile` to finish, while `account
 
 Although cron triggers `schedule:run` once per minute, you can schedule tasks to run as frequently as every second:
 
-```rust
-schedule.command("orders:sync").every_second();
+```go
+s.Command("orders:sync").EverySecond()
 ```
 
-When a sub-minute task is due, `schedule:run` stays active for the remainder of the minute and repeats the task on schedule. Additional constraints still apply at the minute level, so `every_ten_seconds().weekdays()` runs only on weekdays. If a previous iteration is still running when the next interval arrives, the scheduler skips that tick. Keep sub-minute tasks lightweight by [dispatching queued jobs](#scheduling-queued-jobs) for heavy work, and combine them with [`on_one_runner`](#running-on-one-runner) across multiple servers.
+When a sub-minute task is due, `schedule:run` stays active for the remainder of the minute and repeats the task on schedule. Additional constraints still apply at the minute level, so `EveryTenSeconds().Weekdays()` runs only on weekdays. If a previous iteration is still running when the next interval arrives, the scheduler skips that tick. Keep sub-minute tasks lightweight by [dispatching queued jobs](#scheduling-queued-jobs) for heavy work, and combine them with [`OnOneRunner`](#running-on-one-runner) across multiple servers.
 
 For recurring work scoped to each server process or queue worker, such as flushing in-memory buffers, use a [tick](tasks.md#ticks) instead. Ticks run inside `serve` and `queue:work` and do not require cron.
 
@@ -372,63 +380,63 @@ Each `schedule:run` in progress, on every server, notices the signal within a se
 <a name="output-and-hooks"></a>
 ## Task output
 
-By default, the scheduler discards console output from scheduled commands and external processes. To capture that output to a file, use `send_output_to` to overwrite the file or `append_output_to` to append to it (making sure the target directory exists first):
+By default, the scheduler discards console output from scheduled commands and external processes. To capture that output to a file, use `SendOutputTo` to overwrite the file or `AppendOutputTo` to append to it (making sure the target directory exists first):
 
-```rust
-schedule
-    .command("emails:send")
-    .daily()
-    .send_output_to("storage/logs/emails.log");
+```go
+s.Command("emails:send").
+	Daily().
+	SendOutputTo("storage/logs/emails.log")
 
-schedule
-    .command("emails:send")
-    .daily()
-    .append_output_to("storage/logs/emails.log");
+s.Command("emails:send").
+	Daily().
+	AppendOutputTo("storage/logs/emails.log")
 ```
 
-Log messages and reported errors from your application's scheduled commands still go to your configured [log channels](logging.md#channels) automatically, even without `send_output_to`. Scheduled closures have no process output to capture, so use [logging](logging.md) inside closures as well.
+Log messages and reported errors from your application's scheduled commands still go to your configured [log channels](logging.md#channels) automatically, even without `SendOutputTo`. Scheduled closures have no process output to capture, so use [logging](logging.md) inside closures as well.
 
 <a name="task-hooks"></a>
 ## Task hooks
 
-Use `before`, `after`, `on_success`, and `on_failure` to execute code before or after a scheduled task runs. A task counts as failed if it returns an error, panics, or exits with a nonzero status code. If a `before` hook fails, the task itself does not run. Post-run hooks receive an `Event<TaskResult>` with the task's `error`, `exit_code`, `duration`, and `output`:
+Use `before`, `after`, `OnSuccess`, and `OnFailure` to execute code before or after a scheduled task runs. A task counts as failed if it returns an error, panics, or exits with a nonzero status code. If a `before` hook fails, the task itself does not run. Post-run hooks receive an `Event<TaskResult>` with the task's `error`, `ExitCode`, `duration`, and `output`:
 
-```rust
-use laravel::event::Event;
-use laravel::schedule::TaskResult;
+```go
+import (
+	"log"
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+)
 
-schedule
-    .command("emails:send")
-    .daily()
-    .before(async || tracing::info!("Sending emails"))
-    .on_success(async |result: Event<TaskResult>| {
-        tracing::info!(duration = %result.duration, "Sent emails");
-    })
-    .on_failure(async |result: Event<TaskResult>| {
-        tracing::error!(error = ?result.error, "Couldn't send emails");
-    });
+s.Command("emails:send").
+	Daily().
+	Before(func() { log.Println("Sending emails") }).
+	OnSuccess(func(result schedule.TaskResult) {
+		log.Printf("Sent emails in %v", result.Duration)
+	}).
+	OnFailure(func(result schedule.TaskResult) {
+		log.Printf("Couldn't send emails: %v", result.Error)
+	})
 ```
 
-When a task captures output with `send_output_to` or `append_output_to`, `result.output` contains a `TaskOutput` with `text()` and `bytes()` to read the file into memory, `stream()` to stream chunks to [file storage](filesystem.md) without buffering the whole file, and `path()` to pass the file path directly to an [email attachment](mail.md#attachments):
+When a task captures output with `SendOutputTo` or `AppendOutputTo`, `result.output` contains a `TaskOutput` with `text()` and `bytes()` to read the file into memory, `stream()` to stream chunks to [file storage](filesystem.md) without buffering the whole file, and `path()` to pass the file path directly to an [email attachment](mail.md#attachments):
 
-```rust
-use laravel::event::Event;
-use laravel::schedule::TaskResult;
-use laravel::storage;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+	"github.com/deonthomasgy/laravel-go/framework/storage"
+)
 
-schedule
-    .command("reports:generate")
-    .daily()
-    .send_output_to("storage/logs/report.log")
-    .on_success(async |result: Event<TaskResult>| -> laravel::Result<()> {
-        if let Some(output) = &result.output {
-            let stream = output.stream().await?;
+s.Command("reports:generate").
+	Daily().
+	SendOutputTo("storage/logs/report.log").
+	OnSuccess(func(result schedule.TaskResult) error {
+		if result.HasOutput() {
+			stream, err := result.OpenOutput()
+			if err != nil { return err }
+			defer stream.Close()
 
-            storage::disk("s3")?.write_stream("logs/report.log", stream).await?;
-        }
-
-        Ok(())
-    });
+			return storage.Disk("s3").WriteStream("logs/report.log", stream)
+		}
+		return nil
+	})
 ```
 
 Inside an `after` hook, call `result.succeeded()` to check whether the task finished cleanly. Like scheduled callbacks, hooks may accept `Inject<T>` services and `Section<T>` config sections.
@@ -436,7 +444,7 @@ Inside an `after` hook, call `result.succeeded()` to check whether the task fini
 <a name="lifecycle-events"></a>
 ## Events
 
-The scheduler dispatches [events](events.md) in `laravel::schedule::events` throughout each task's lifecycle. Listening for `ScheduledTaskFailed` lets you centralize alerting for all scheduled task failures:
+The scheduler dispatches [events](events.md) in `framework/schedule/events` throughout each task's lifecycle. Listening for `ScheduledTaskFailed` lets you centralize alerting for all scheduled task failures:
 
 | Event | Dispatched when |
 | --- | --- |
@@ -447,17 +455,14 @@ The scheduler dispatches [events](events.md) in `laravel::schedule::events` thro
 
 Define a [listener](events.md#defining-listeners) in `src/listeners/` to monitor task execution or alert on failures:
 
-```rust
-use laravel::event::{Event, listener};
-use laravel::schedule::events::ScheduledTaskFailed;
+```go
+import (
+	"log"
+	"github.com/deonthomasgy/laravel-go/framework/schedule/events"
+)
 
-#[listener]
-pub async fn log_failed_task(event: Event<ScheduledTaskFailed>) {
-    tracing::error!(
-        task = %event.result.task.name,
-        error = ?event.result.error,
-        "Scheduled task failed",
-    );
+func LogFailedTask(event events.ScheduledTaskFailed) {
+	log.Printf("Scheduled task %s failed: %v", event.Result.Task.Name, event.Result.Error)
 }
 ```
 
@@ -466,16 +471,15 @@ pub async fn log_failed_task(event: Event<ScheduledTaskFailed>) {
 
 Packages can register their own scheduled tasks, such as a nightly cleanup or morning report, inside their [service provider's](packages.md#service-providers) `register` method:
 
-```rust
-use laravel::container::Registrar;
-use laravel::foundation::ServiceProvider;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+)
 
-impl ServiceProvider for ReportsProvider {
-    fn register(&self, app: &mut Registrar) {
-        app.commands().add::<GenerateReport>();
+func (p *ReportsProvider) Register(app *foundation.Application) {
+	app.Commands().Add(&GenerateReport{})
 
-        app.schedule().command("reports:generate").daily_at("06:00");
-    }
+	app.Schedule().Command("reports:generate").DailyAt("06:00")
 }
 ```
 
@@ -484,54 +488,57 @@ Here, `ReportsProvider` is the package's service provider and `GenerateReport` i
 <a name="testing"></a>
 ## Testing
 
-The scheduler only decides when your tasks run, so your tests don't need to run it. Each task is a command, a job, or an async function, and you may test each of those directly. For each one, write the test you'd write if nothing scheduled it.
+The scheduler only decides when your tasks run, so your tests don't need to run it. Each task is a command, a job, or an asynchronous function, and you may test each of those directly. For each one, write the test you'd write if nothing scheduled it.
 
-An inline closure in `schedule` can't be called from a test, so move the work you pass to `call` into a named `pub async fn` and schedule it by name. For example, make `prune_recent_users` from [Defining schedules](#defining-schedules) `pub` in `src/console/mod.rs`, and declare `pub mod console;` in `src/lib.rs` so integration tests can import it:
+An inline closure in `schedule` can't be called from a test, so move the work you pass to `call` into a named `func` and schedule it by name. For example, make `PruneRecentUsers` from [Defining schedules](#defining-schedules) `exported` in `console/console.go`, and declare `import "your-app/console"` in `main.go` so integration tests can import it:
 
-```rust
-// src/console/mod.rs
-use laravel::db;
-use laravel::schedule::{self, Schedule};
+```go
+package console
 
-#[schedule::tasks]
-fn schedule(schedule: &mut Schedule) {
-    schedule.call(prune_recent_users).daily();
+import (
+	"context"
+	"github.com/deonthomasgy/laravel-go/framework/db"
+	"github.com/deonthomasgy/laravel-go/framework/schedule"
+)
+
+func Schedule(s *schedule.Schedule) {
+	s.Call(PruneRecentUsers).Daily()
 }
 
-pub async fn prune_recent_users() -> laravel::Result<()> {
-    db::table("recent_users").delete().await?;
-
-    Ok(())
+func PruneRecentUsers(ctx context.Context) error {
+	return db.Table("recent_users").Delete(ctx)
 }
 ```
 
-Your test then calls the function directly inside `#[laravel::test]`, which runs inside the test's application and database:
+Your test then calls the function directly inside `func TestFeature(t *testing.T)`, which runs inside the test's application and database:
 
-```rust
-// tests/scheduling.rs
-use laravel::db;
-use laravel::testing::prelude::*;
+```go
+package tests
 
-#[laravel::test]
-async fn pruning_recent_users_empties_the_table(app: Application) -> laravel::Result<()> {
-    db::table("recent_users")
-        .insert(db::values! { name: "Taylor" })
-        .await?;
+import (
+	"testing"
+	"github.com/deonthomasgy/laravel-go/framework/db"
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/app/console"
+)
 
-    app::console::prune_recent_users().await?;
+func TestPruningRecentUsersEmptiesTheTable(t *testing.T) {
+	app := foundation.New()
 
-    app.assert_database_count("recent_users", 0).await;
+	db.Table("recent_users").Insert(map[string]any{"name": "Taylor"})
 
-    Ok(())
+	console.PruneRecentUsers(context.Background())
+
+	app.AssertDatabaseCount(t, "recent_users", 0)
 }
 ```
 
 To test a scheduled command, run its command line with `app.command`, as the console guide's section on [testing commands](console.md#testing-commands) shows. To test a scheduled job, run one attempt of it with `app.job`, as the queue guide's section on [testing a job](queues.md#testing-a-job) shows:
 
-```rust
-app.command("emails:send Taylor --force").await.assert_successful();
+```go
+app.Command("emails:send Taylor --force").AssertSuccessful(t)
 
-app.job(SendWeeklyDigest).await.assert_succeeded();
+app.Job(&jobs.SendWeeklyDigest{}).AssertSucceeded(t)
 ```
 
 If your task's work depends on the date, such as a report that covers the previous month, [travel](testing.md#time-travel) to that date before you call the function, command, or job. To check when each task runs, run [`schedule:list`](#listing-tasks), which shows every task's next run time.

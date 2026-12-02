@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Tracing
 
@@ -21,11 +21,10 @@ You don't need to instrument your application manually to get started. Requests,
 <a name="exporting-traces"></a>
 ## Exporting traces
 
-To export traces, add Laravel's `opentelemetry` feature to `laravel-rust` in your `Cargo.toml`:
+To export traces, add Laravel's `opentelemetry` feature to `laravel-go` in your `go.mod`:
 
 ```toml
-[dependencies]
-laravel-rust = { version = "0.1", features = ["database-postgres", "opentelemetry"] }
+require github.com/deonthomasgy/laravel-go v0.1.0
 ```
 
 Then configure OpenTelemetry's standard environment variables in your `.env` file. Laravel starts exporting traces as soon as an endpoint is configured:
@@ -92,7 +91,7 @@ Laravel names each span and attaches attributes following OpenTelemetry's semant
 | Each attempt of a [queued job](queues.md) | The job's name |
 | Each [scheduled task](scheduling.md) | The task's description |
 | Each [tick](tasks.md#ticks) | The tick's name |
-| Each [background task](tasks.md#managed-background-work) started with `task::background` | `background` |
+| Each [background task](tasks.md#managed-background-work) started with `context.Background()` | `background` |
 | Each advance of a [workflow run](workflows.md#events) | `workflow` and the workflow's name, such as `workflow users.onboard` |
 | Each attempt of a [workflow step](workflows.md#steps) | `step` and the step's name, such as `step charge card` |
 | Each attempt of an [outgoing HTTP request](http-client.md) | The HTTP method, such as `GET`, or `HTTP` for a non-standard method |
@@ -105,9 +104,9 @@ Laravel names each span and attaches attributes following OpenTelemetry's semant
 
 Laravel marks a span as failed when a request returns a `5xx` status, a command exits with an error, a job attempt, scheduled task, tick, background task, workflow run, or workflow step fails, or a database query, cache operation, Redis command, outgoing request, mail send, or SMS send fails.
 
-When your own code fails a span, such as a handler returning `laravel::Error::msg("the payment gateway timed out")`, the span shows your error's message, so your tracing tool tells you why it failed. When the error came from Laravel, the span shows a short summary instead, because the error's message can quote your users' data. For example, a PostgreSQL error that quotes the value it couldn't cast shows `database error 22P02`, a rejected outgoing request shows `HTTP 404` without the response body, and a Resend rejection shows `Resend rejected the email with HTTP 422` without Resend's message, and a value Laravel couldn't decode or encode as JSON shows `JSON error` without quoting the value. The summary wins even when your code adds context to Laravel's error. Every failed span also records `error.type`, such as `22P02`, `404`, or `timeout`, so you can group failures in your tracing tool. Your logs and error reports still receive the full error.
+When your own code fails a span, such as a handler returning `errors.New("the payment gateway timed out")`, the span shows your error's message, so your tracing tool tells you why it failed. When the error came from Laravel, the span shows a short summary instead, because the error's message can quote your users' data. For example, a PostgreSQL error that quotes the value it couldn't cast shows `database error 22P02`, a rejected outgoing request shows `HTTP 404` without the response body, and a Resend rejection shows `Resend rejected the email with HTTP 422` without Resend's message, and a value Laravel couldn't decode or encode as JSON shows `JSON error` without quoting the value. The summary wins even when your code adds context to Laravel's error. Every failed span also records `error.type`, such as `22P02`, `404`, or `timeout`, so you can group failures in your tracing tool. Your logs and error reports still receive the full error.
 
-Spans never include bound query parameters, Redis command arguments, phone numbers, or email addresses, subjects, and bodies. Laravel replaces every literal in a query's SQL with `?`, so `where email = 'taylor@laravel.com'` is exported as `where email = ?`. An outgoing request's URL keeps its query string's parameter names but replaces their values with `REDACTED`.
+Spans never include bound query parameters, Redis command arguments, phone numbers, or email addresses, subjects, and bodies. Laravel replaces every literal in a query's SQL by returning the error, so `where email = 'taylor@laravel.com'` is exported as `where email = ?`. An outgoing request's URL keeps its query string's parameter names but replaces their values with `REDACTED`.
 
 When the HTTP client retries a request, each attempt is a span of its own, and each retry records `http.request.resend_count`. A request that gets a `503` and then succeeds shows as one failed span followed by one successful span.
 
@@ -119,43 +118,46 @@ When OpenTelemetry tracing is enabled, JSON log lines also include the active sp
 <a name="your-own-spans"></a>
 ## Your own spans
 
-Laravel's built-in spans show you which query was slow, but not which part of your own code triggered it. To see your own functions in a trace, wrap them in custom spans using the [`tracing`](https://docs.rs/tracing) crate, which your application already depends on. Your span becomes a child of the active request or command span, and any queries or outgoing requests inside it become children of your span.
+Laravel's built-in spans show you which query was slow, but not which part of your own code triggered it. To see your own functions in a trace, wrap them in custom spans using the [`tracing`](https://pkg.go.dev/log/slog) package, which your application already depends on. Your span becomes a child of the active request or command span, and any queries or outgoing requests inside it become children of your span.
 
-The `#[tracing::instrument]` attribute wraps an entire function in a span named after it. For example, this function finds a user's most popular posts for a weekly digest email:
+The `telemetry.StartSpan` attribute wraps an entire function in a span named after it. For example, this function finds a user's most popular posts for a weekly digest email:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+    "context"
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/telemetry"
+)
 
-use crate::models::{Post, User};
+func PopularPosts(ctx context.Context, user *User) ([]Post, error) {
+    ctx, span := telemetry.StartSpan(ctx, "popular_posts", telemetry.WithAttribute("user.id", user.ID))
+    defer span.End()
 
-#[tracing::instrument(skip_all, fields(user.id = user.id))]
-pub async fn popular_posts(user: &User) -> laravel::Result<Vec<Post>> {
-    let posts = Post::query()
-        .filter(Post::user_id.eq(user.id) & Post::votes.gt(100))
-        .order_by(Post::votes.desc())
-        .limit(5)
-        .get()
-        .await?;
+    var posts []Post
+    err := database.Query(&posts).
+        Where("user_id", "=", user.ID).
+        Where("votes", ">", 100).
+        OrderByDesc("votes").
+        Limit(5).
+        Get(ctx)
 
-    Ok(posts)
+    return posts, err
 }
 ```
 
-By default, `#[tracing::instrument]` records every function argument as a span attribute. Passing `skip_all` keeps sensitive fields like the user's email address out of your traces, while `fields(user.id = user.id)` records only the user's ID.
+By default, `telemetry.StartSpan` records every function argument as a span attribute. Passing `telemetry.SkipAll` keeps sensitive fields like the user's email address out of your traces, while `fields(user.id = user.id)` records only the user's ID.
 
-To wrap a single future in a span instead of an entire function, import `tracing::Instrument` and call `.instrument(...)`:
+To wrap a single future in a span instead of an entire function, import `telemetry.Context` and call `.instrument(...)`:
 
-```rust
-use tracing::Instrument;
-
-let posts = load_posts(&user)
-    .instrument(tracing::info_span!("popular_posts", user.id = user.id))
-    .await?;
+```go
+ctx, span := telemetry.StartSpan(ctx, "popular_posts", telemetry.WithAttribute("user.id", user.ID))
+posts, err := LoadPosts(ctx, user)
+span.End()
 ```
 
-Laravel exports spans at the `debug` level and above, so `trace_span!` stays out of exported traces. Any messages you [log](logging.md) inside a span at or above your configured log level are attached to that span as events. Laravel's own log lines are attached with only their IDs, counts, durations, and names, and a line about an error shows the error's summary, as a failed span does. The `log` mailer's and SMS sender's previews of a message stay in your local log, and so do lines that other libraries log, such as SQLx's statement lines, which quote your SQL with its values.
+Laravel exports spans at the `debug` level and above, so `telemetry.StartSpan` stays out of exported traces. Any messages you [log](logging.md) inside a span at or above your configured log level are attached to that span as events. Laravel's own log lines are attached with only their IDs, counts, durations, and names, and a line about an error shows the error's summary, as a failed span does. The `log` mailer's and SMS sender's previews of a message stay in your local log, and so do lines that other libraries log, such as database/sql's statement lines, which quote your SQL with its values.
 
-A background task spawned with [`task::spawn`](tasks.md#spawned-tasks) inherits the active span automatically. A task spawned with `tokio::spawn` does not, so its queries appear in separate traces.
+A background task spawned with [`go func()`](tasks.md#spawned-tasks) inherits the active span automatically. A task spawned with `go func() { work() }()` does not, so its queries appear in separate traces.
 
 <a name="traces-across-services"></a>
 ## Traces across services
@@ -167,27 +169,35 @@ A [queued job](queues.md) also continues the trace of the request or command tha
 <a name="exporting-another-way"></a>
 ## Exporting another way
 
-The `OTEL_*` environment variables configure an OTLP-over-HTTP exporter. If you need a different exporter, such as one from a vendor crate or a stdout exporter for local debugging, build your own OpenTelemetry tracer provider. First, add the OpenTelemetry crates to `Cargo.toml` using the same version Laravel uses so your provider's type matches what `tracer_provider` expects:
+The `OTEL_*` environment variables configure an OTLP-over-HTTP exporter. If you need a different exporter, such as one from a vendor package or a stdout exporter for local debugging, build your own OpenTelemetry tracer provider. First, add the OpenTelemetry packages to `go.mod` using the same version Laravel uses so your provider's type matches what `TracerProvider` expects:
 
 ```toml
-opentelemetry_sdk = "0.33"
-opentelemetry-stdout = "0.33"
+require (
+    go.opentelemetry.io/otel/sdk v1.27.0
+    go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.27.0
+)
 ```
 
-Then register the provider with `tracer_provider` inside `with_logging` in `src/app.rs`. For example, this provider prints each span to your terminal while you inspect span attributes locally:
+Then register the provider with `TracerProvider` inside `WithLogging` in `app/app.go`. For example, this provider prints each span to your terminal while you inspect span attributes locally:
 
-```rust
-use laravel::prelude::*;
-use opentelemetry_sdk::trace::SdkTracerProvider;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/logging"
+    "go.opentelemetry.io/otel/sdk/trace"
+    "go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
+)
 
-Application::configure()
-    .with_logging(|logging, _| {
-        let provider = SdkTracerProvider::builder()
-            .with_batch_exporter(opentelemetry_stdout::SpanExporter::default())
-            .build();
+app := foundation.New(func(app *foundation.Application) {
+    app.WithLogging(func(log *logging.Config) {
+        exporter, _ := stdouttrace.New()
+        provider := trace.NewTracerProvider(
+            trace.WithBatcher(exporter),
+        )
 
-        logging.tracer_provider(provider);
+        log.TracerProvider(provider)
     })
+})
 ```
 
 When a custom provider is registered, Laravel uses it instead of the `OTEL_*` exporter and shuts it down cleanly when your application exits. Because Laravel installs the provider before the the Go runtime runtime starts, exporters that require an active the Go runtime runtime during initialization (such as OTLP over gRPC) will panic.

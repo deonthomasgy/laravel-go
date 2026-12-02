@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Lottery
 
@@ -14,16 +14,21 @@ Sometimes you want code to run on only a fraction of your requests, such as logg
 <a name="drawing"></a>
 ## Drawing
 
-Define a lottery with `Lottery::odds(wins, out_of)` and call `draw()`, which returns `true` when the draw wins. You may draw anywhere in your application, such as inside a handler or middleware. For example, this dashboard handler shows a survey on 1 visit in 20:
+Define a lottery with `lottery.Odds(wins, outOf)` and call `draw()`, which returns `true` when the draw wins. You may draw anywhere in your application, such as inside a handler or middleware. For example, this dashboard handler shows a survey on 1 visit in 20:
 
-```rust
-use laravel::inertia::{self, Page, props};
-use laravel::lottery::Lottery;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/inertia"
+    "github.com/deonthomasgy/laravel-go/framework/lottery"
+)
 
-pub async fn show(user: User) -> Page {
-    let survey = Lottery::odds(1, 20).draw();
+func Show(user User) *inertia.Response {
+    survey := lottery.Odds(1, 20).Draw()
 
-    inertia::render("Dashboard", props! { user, survey })
+    return inertia.Render("Dashboard", map[string]any{
+        "user":   user,
+        "survey": survey,
+    })
 }
 ```
 
@@ -34,48 +39,47 @@ Every call to `draw` is a new draw, so the same user sees the survey on some vis
 
 A random result makes a test flaky, so you may decide the result of every draw in a test. This test makes every draw win, so the dashboard always asks for feedback:
 
-```rust
-use laravel::lottery::Lottery;
-use laravel::model::create;
-use laravel::testing::prelude::*;
+```go
+import (
+    "testing"
+    "github.com/deonthomasgy/laravel-go/framework/lottery"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+)
 
-#[laravel::test]
-async fn the_dashboard_asks_for_feedback(app: Application) -> laravel::Result<()> {
-    let user = create!(User {
-        name: "Taylor",
-        email: "taylor@laravel.com",
-        password: "password",
+func TestTheDashboardAsksForFeedback(t *testing.T) {
+    app := foundation.App()
+
+    user := CreateUser(User{
+        Name:     "Taylor",
+        Email:    "taylor@laravel.com",
+        Password: "password",
     })
-    .await?;
 
-    Lottery::always_win();
+    lottery.AlwaysWin()
 
-    app.get("/dashboard")
-        .acting_as(&user)
-        .await
-        .assert_inertia()
-        .equals("survey", true);
-
-    Ok(())
+    app.Get("/dashboard").
+        ActingAs(user).
+        AssertInertia().
+        Equals("survey", true)
 }
 ```
 
 These functions decide every draw in the test's application, including the session cleanup draw and the draws in your feature flags:
 
-```rust
+```go
 // Every draw wins, whatever its odds...
-Lottery::always_win();
+lottery.AlwaysWin()
 
 // Every draw loses, whatever its odds...
-Lottery::always_lose();
+lottery.AlwaysLose()
 
 // The next draw wins, then one loses, then draws are random again...
-Lottery::fix([true, false]);
+lottery.Fix([]bool{true, false})
 
 // Draws are random again...
-Lottery::determine_results_normally();
+lottery.DetermineResultsNormally()
 ```
 
-Each test runs with an isolated application, so calling `always_win` in one test never affects draws in tests running in parallel.
+Each test runs with an isolated application, so calling `AlwaysWin` in one test never affects draws in tests running in parallel.
 
-`Lottery::fix` supplies predetermined results to draws in the order they occur across the application. In an HTTP test, session middleware draws for cleanup before your handler runs, and middleware such as [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) may draw as well. To control a handler's draw reliably, use `always_win` or `always_lose`, or use [`feature::fake`](feature-flags.md#testing) to pin a specific feature flag.
+`lottery.Fix` supplies predetermined results to draws in the order they occur across the application. In an HTTP test, session middleware draws for cleanup before your handler runs, and middleware such as [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) may draw as well. To control a handler's draw reliably, use `AlwaysWin` or `AlwaysLose`, or use [`feature.Fake`](feature-flags.md#testing) to pin a specific feature flag.

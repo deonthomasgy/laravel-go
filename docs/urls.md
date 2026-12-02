@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # URL Generation
 
@@ -18,7 +18,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The `laravel::url` module provides helpers for generating absolute URLs to your application's routes, paths, and package assets. For example, when you build an API response that links to a post's comments, or send a customer an email with an unsubscribe link, `laravel::url` builds the full URL using the right scheme and host.
+The `url` module provides helpers for generating absolute URLs to your application's routes, paths, and package assets. For example, when you build an API response that links to a post's comments, or send a customer an email with an unsubscribe link, `url` builds the full URL using the right scheme and host.
 
 You may also generate signed URLs that protect route and query parameters from tampering, or expire automatically after a period of time.
 
@@ -36,47 +36,47 @@ APP_URL=https://example.com
 
 You may generate a URL to any of your application's routes by passing its handler function to `route!` (available in the [prelude](prelude.md)). Because links reference the handler directly, every generated URL updates automatically if you change the route's URI, and renaming or removing a handler produces a compile-time error instead of a broken link.
 
-For example, given a route registered as `route.get("/users/{user}", users::show)`, you may generate the URL for user `1` like this:
+For example, given a route registered as `router.Get("/users/{user}", users.Show)`, you may generate the URL for user `1` like this:
 
-```rust
-use laravel::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/url"
 
-let url = route!(users::show, 1)?; // "http://example.com/users/1"
+url, err := url.Route("users.show", 1) // "http://example.com/users/1"
 ```
 
-`route!` returns a `laravel::Result` because the handler might not be registered on a route, or a required parameter might be missing. In a handler, `?` turns that failure into an [error](errors.md) response. When you need a function rather than a macro, such as inside generic code, call `url::route(handler, params)` directly.
+`route!` returns a `error` because the handler might not be registered on a route, or a required parameter might be missing. In a handler, `?` turns that failure into an [error](errors.md) response. When you need a function rather than a macro, such as inside generic code, call `url.Route(handler, params)` directly.
 
-In a template, pass the handler's path as a string instead, such as `&#123;&#123; route("users::show", user) &#125;&#125;`. To learn more about generating links in views, check out the templates guide's section on [URLs](templates.md#urls). If you'd like to redirect the user to a route from a handler, return [`redirect!`](responses.md#redirecting-to-routes), which accepts the same parameters.
+In a template, pass the handler's path as a string instead, such as `&#123;&#123; route("users.show", user) &#125;&#125;`. To learn more about generating links in views, check out the templates guide's section on [URLs](templates.md#urls). If you'd like to redirect the user to a route from a handler, return [`redirect!`](responses.md#redirecting-to-routes), which accepts the same parameters.
 
 <a name="route-parameters"></a>
 ### Route parameters
 
 When a route has no parameters, pass its handler alone. For routes with `{placeholders}`, pass positional arguments in order:
 
-```rust
-route!(home::show)?;           // "http://example.com"
-route!(users::show, 1)?;       // "http://example.com/users/1"
-route!(comments::show, 1, 2)?; // "http://example.com/posts/1/comments/2"
+```go
+url.Route("home.show")           // "http://example.com"
+url.Route("users.show", 1)       // "http://example.com/users/1"
+url.Route("comments.show", 1, 2) // "http://example.com/posts/1/comments/2"
 ```
 
 You may also pass parameters by name with `key = value`. Named parameters may mix models, numbers, and strings in the same call, and any named parameter that doesn't match a route placeholder is appended to the URL's query string:
 
-```rust
+```go
 // "http://example.com/users?page=2"
-route!(users::index, page = 2)?;
+url.Route("users.index", map[string]any{"page": 2})
 
 // "http://example.com/users/1?tab=posts"
-route!(users::show, user = 1, tab = "posts")?;
+url.Route("users.show", map[string]any{"user": 1, "tab": "posts"})
 ```
 
-For query parameter names that aren't Go identifiers, quote the key, such as `route!(users::index, "utm-source" = "newsletter")?`.
+For query parameter names that aren't Go identifiers, quote the key, such as `url.Route("users.index", map[string]any{"utm-source": "newsletter"})`.
 
-To omit trailing [optional parameters](routing.md#optional-parameters), leave them out or pass `None`. Passing `None` lets you forward `Option` values that your handler received directly to `route!`. For a route at `/archive/{year?}/{month?}`:
+To omit trailing [optional parameters](routing.md#optional-parameters), leave them out or pass `nil`. Passing `nil` lets you forward `*T` values that your handler received directly to `route!`. For a route at `/archive/{year?}/{month?}`:
 
-```rust
-route!(archive::show)?;                 // "http://example.com/archive"
-route!(archive::show, 2026, 10)?;       // "http://example.com/archive/2026/10"
-route!(archive::show, 2026, None::<u8>)?; // "http://example.com/archive/2026"
+```go
+url.Route("archive.show")           // "http://example.com/archive"
+url.Route("archive.show", 2026, 10) // "http://example.com/archive/2026/10"
+url.Route("archive.show", 2026)     // "http://example.com/archive/2026"
 ```
 
 <a name="domain-parameters"></a>
@@ -86,98 +86,98 @@ When a route is defined inside a [domain group](routing.md#domain-routing), `rou
 
 For example, given a route at `/users/{user}` inside a `{account}.example.com` group:
 
-```rust
+```go
 // "http://acme.example.com/users/42"
-route!(users::show, "acme", 42)?;
+url.Route("users.show", "acme", 42)
 
 // "http://acme.example.com/users/42"
-route!(users::show, account = "acme", user = 42)?;
+url.Route("users.show", map[string]any{"account": "acme", "user": 42})
 ```
 
 <a name="models-and-your-own-types"></a>
 ### Models and your own types
 
-Since you'll often generate links for a [model](models.md), you may pass a reference to the model itself as a route parameter. Laravel automatically extracts the model's primary key, its custom `route_key`, or the specific column named in the route's placeholder (such as `slug` for `{post:slug}`).
+Since you'll often generate links for a [model](models.md), you may pass a reference to the model itself as a route parameter. Laravel automatically extracts the model's primary key, its custom `RouteKey`, or the specific column named in the route's placeholder (such as `slug` for `{post:slug}`).
 
 For example, this API handler returns a post along with the URL to its comments:
 
-```rust
-use laravel::prelude::*;
-use serde_json::{Value, json};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/url"
+)
 
-use crate::models::Post;
+func Show(request *httpx.Request) *httpx.Response {
+    post := request.Item // Assume post model is bound to request
 
-pub async fn show(post: Post) -> laravel::Result<Json<Value>> {
-    Ok(Json(json!({
-        "title": post.title,
+    commentsURL, _ := url.Route("comments.index", post)
+
+    return httpx.JSON(map[string]any{
+        "title":        post.Title,
         // "http://example.com/posts/42/comments"
-        "comments_url": route!(comments::index, &post)?,
-    })))
+        "comments_url": commentsURL,
+    })
 }
 ```
 
 Strings, integers, UUIDs, and ULIDs all work as route parameters out of the box. If you'd like to pass a custom type of your own, such as an enum, implement the `RouteParam` trait:
 
-```rust
-use laravel::prelude::*;
-use laravel::url::RouteParam;
+```go
+type Category string
 
-pub enum Category {
-    Engineering,
-    Design,
-    Product,
+const (
+	Engineering Category = "engineering"
+	Design      Category = "design"
+	Product     Category = "product"
+)
+
+func (c Category) String() string {
+	return string(c)
 }
 
-impl RouteParam for Category {
-    fn to_route_param(&self) -> String {
-        match self {
-            Self::Engineering => "engineering",
-            Self::Design => "design",
-            Self::Product => "product",
-        }
-        .to_owned()
-    }
+func Example() error {
+	// "http://example.com/articles/engineering"
+	_, err := url.Route("articles.by_category", Engineering)
+	return err
 }
-
-// "http://example.com/articles/engineering"
-let url = route!(articles::by_category, Category::Engineering)?;
 ```
 
 <a name="urls-for-paths"></a>
 ## URLs for paths
 
-Sometimes you need an absolute URL for a path that isn't backed by a route handler, such as a static file in your `public` directory. Pass the path to `url::to`, and Laravel prepends your application's scheme and host. If you pass a full URL such as `https://laravel.com`, `url::to` returns it unchanged:
+Sometimes you need an absolute URL for a path that isn't backed by a route handler, such as a static file in your `public` directory. Pass the path to `url.To`, and Laravel prepends your application's scheme and host. If you pass a full URL such as `https://laravel.com`, `url.To` returns it unchanged:
 
-```rust
-use laravel::url;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/url"
 
-let url = url::to("/about"); // "http://example.com/about"
+url := url.To("/about") // "http://example.com/about"
 ```
 
 <a name="package-assets"></a>
 ### Package assets
 
-A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. To generate the URL for one of those files, call `url::vendor_asset` with the package's asset namespace and the file's path. Laravel appends a hash of the file to the query string so browsers automatically fetch a fresh copy whenever the file changes:
+A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. To generate the URL for one of those files, call `url.VendorAsset` with the package's asset namespace and the file's path. Laravel appends a hash of the file to the query string so browsers automatically fetch a fresh copy whenever the file changes:
 
-```rust
+```go
 // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
-let url = url::vendor_asset("inspire", "inspire.css");
+url := url.VendorAsset("inspire", "inspire.css")
 ```
 
 <a name="the-current-url"></a>
 ## The current URL
 
-To read the URL of the incoming request in a handler, call `url` or `full_url` on the `Request`. To read the last page the user visited, call `previous_url` on the [session](session.md):
+To read the URL of the incoming request in a handler, call `url` or `FullURL` on the `Request`. To read the last page the user visited, call `PreviousURL` on the [session](session.md):
 
-```rust
-use laravel::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn show(request: Request) -> laravel::Result<String> {
-    let current = request.url();                       // "http://example.com/users"
-    let with_query = request.full_url();               // "http://example.com/users?page=2"
-    let previous = request.session()?.previous_url();  // Some("http://example.com/dashboard")
+func Show(request *httpx.Request) *httpx.Response {
+    current := request.URL()                         // "http://example.com/users"
+    withQuery := request.FullURL()                   // "http://example.com/users?page=2"
+    previous := request.Session().PreviousURL()      // "http://example.com/dashboard"
 
     // ...
+    return nil
 }
 ```
 
@@ -188,22 +188,24 @@ To learn more about building a link to the current page with query parameters ad
 
 Some links act on the user's behalf without asking them to log in, such as an unsubscribe link in a newsletter. Because the route is publicly accessible, you need to verify that nobody tampered with the user ID or other parameters in the URL. A signed URL appends a cryptographic `signature` hash to the query string so Laravel can detect if any part of the URL has been modified.
 
-To create a signed URL to a route, call `url::signed_route`, which accepts the same parameters as `url::route`:
+To create a signed URL to a route, call `url.SignedRoute`, which accepts the same parameters as `url.Route`:
 
-```rust
-use laravel::url;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/url"
 
 // "http://example.com/unsubscribe/1?signature=…"
-let url = url::signed_route(newsletter::unsubscribe, 1)?;
+url, err := url.SignedRoute("newsletter.unsubscribe", 1)
 ```
 
-If the link should expire after a period of time, such as a temporary invoice download, use `url::temporary_signed_route`. Pass a duration from now (such as `30.minutes()`) or a specific [moment](time.md) when the link should stop working:
+If the link should expire after a period of time, such as a temporary invoice download, use `url.TemporarySignedRoute`. Pass a duration from now (such as `30.minutes()`) or a specific [moment](time.md) when the link should stop working:
 
-```rust
-use laravel::prelude::*;
-use laravel::url;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/url"
+)
 
-let url = url::temporary_signed_route(invoices::download, 30.minutes(), 42)?;
+url, err := url.TemporarySignedRoute("invoices.download", 30*time.Minute, 42)
 ```
 
 Laravel signs URLs using your application's `APP_KEY`, so signing fails if `APP_KEY` isn't set. Signed URLs also reserve the `signature` and `expires` query parameters, so avoid using those names for your own route or query parameters.
@@ -213,40 +215,40 @@ Laravel signs URLs using your application's `APP_KEY`, so signing fails if `APP_
 
 To reject requests without a valid signature, assign the `ValidateSignature` [middleware](middleware.md#assigning-middleware-to-routes) to the route in your route file. It responds with a `403` when the signature is missing, invalid, or expired:
 
-```rust
-use laravel::http::middleware::ValidateSignature;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/middleware"
 
-route
-    .get("/unsubscribe/{user}", newsletter::unsubscribe)
-    .middleware(ValidateSignature);
+router.Get("/unsubscribe/{user}", newsletter.Unsubscribe).
+    Use(middleware.ValidateSignature())
 ```
 
-If you'd rather verify the signature manually inside a handler, call `has_valid_signature` on the `Request`:
+If you'd rather verify the signature manually inside a handler, call `HasValidSignature` on the `Request`:
 
-```rust
-use laravel::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn unsubscribe(request: Request) -> laravel::Result<Redirect> {
-    laravel::abort_unless(request.has_valid_signature(), 403)?;
+func Unsubscribe(request *httpx.Request) *httpx.Response {
+    if !request.HasValidSignature() {
+        return httpx.JSONError("Invalid signature", 403)
+    }
 
     // Unsubscribe the user...
 
-    Ok(Redirect::to("/"))
+    return httpx.Redirect(request, "/")
 }
 ```
 
 > [!WARNING]
 > The signature covers the URL, not the request body. Read signed values from route parameters, or from the query string with [`Query<T>`](requests.md#query-string-input) or `request.query()`, never from `Valid<T>` or `request.parse()`.
 
-Some email providers automatically append tracking parameters, such as `utm_source`, to links in outgoing emails, which invalidates the signature. To allow specific query parameters on a single route, pass them to `ValidateSignature::ignore(...)`:
+Some email providers automatically append tracking parameters, such as `utm_source`, to links in outgoing emails, which invalidates the signature. To allow specific query parameters on a single route, pass them to `middleware.ValidateSignature(middleware.WithIgnoreParams("utm_source"))`:
 
-```rust
-route
-    .get("/unsubscribe/{user}", newsletter::unsubscribe)
-    .middleware(ValidateSignature::ignore(["utm_source", "utm_campaign"]));
+```go
+router.Get("/unsubscribe/{user}", newsletter.Unsubscribe).
+    Use(middleware.ValidateSignature(middleware.WithIgnoreParams("utm_source", "utm_campaign")))
 ```
 
-To ignore tracking parameters on every signed URL across your application, list them in the `APP_SIGNED_URL_IGNORE` environment variable instead. `request.has_valid_signature()` ignores these parameters as well:
+To ignore tracking parameters on every signed URL across your application, list them in the `APP_SIGNED_URL_IGNORE` environment variable instead. `request.HasValidSignature()` ignores these parameters as well:
 
 ```ini
 APP_SIGNED_URL_IGNORE=utm_source,utm_campaign,fbclid
@@ -259,20 +261,24 @@ If your application runs behind a load balancer that terminates TLS, [trust the 
 <a name="responding-to-invalid-signed-routes"></a>
 ### Responding to invalid signed routes
 
-When someone opens a signed link that has expired or been modified, Laravel responds with a generic `403` error page. The underlying error is an `InvalidSignature`, which distinguishes between `InvalidSignature::Expired` for a temporary link that has run out and `InvalidSignature::Incorrect` for a missing or invalid signature.
+When someone opens a signed link that has expired or been modified, Laravel responds with a generic `403` error page. The underlying error is an `InvalidSignature`, which distinguishes between `url.ErrSignatureExpired` for a temporary link that has run out and `url.ErrSignatureInvalid` for a missing or invalid signature.
 
-To render a custom response, such as offering to send a fresh link when one expires, register an error [renderer](errors.md#rendering-errors) in `src/app.rs`:
+To render a custom response, such as offering to send a fresh link when one expires, register an error [renderer](errors.md#rendering-errors) in `main.go`:
 
-```rust
-use laravel::url::InvalidSignature;
+```go
+import (
+    "errors"
+    "github.com/deonthomasgy/laravel-go/framework/url"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-.with_errors(|errors, _| {
-    errors.render(|invalid: &InvalidSignature, _request, status| {
-        if *invalid == InvalidSignature::Expired {
-            return Some((status, "This link has expired. Please request a new one."));
+app.Configure(func(options *foundation.Options) {
+    options.ErrorHandler = func(err error, request *httpx.Request) *httpx.Response {
+        if errors.Is(err, url.ErrSignatureExpired) {
+            return httpx.Text("This link has expired. Please request a new one.", 403)
         }
 
-        None
-    });
+        return nil
+    }
 })
 ```

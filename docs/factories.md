@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Database: Model Factories
 
@@ -30,62 +30,67 @@ When testing your application or seeding your database, you often need realistic
 
 Model factories define sensible defaults for each model so your tests and seeders only specify the columns they care about:
 
-```rust
-let user = User::factory().create().await?;
+```go
+user, err := models.UserFactory().Create(ctx)
+if err != nil {
+    return err
+}
 
-let posts = Post::factory()
-    .count(3)
-    .for_(Post::user, &user)
-    .create()
-    .await?;
+posts, err := models.PostFactory().
+    Count(3).
+    For(models.PostUser, user).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
 New applications include a factory for the `User` model right below the model definition:
 
-```rust
-// src/models/user.rs
-use laravel::auth::{Authenticatable, RememberToken};
-use laravel::hash::PasswordHash;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
-use laravel::time::Timestamp;
+```go
+// models/user.go
+package models
 
-#[model]
-#[derive(Authenticatable)]
-pub struct User {
-    pub id: i64,
-    pub name: String,
-    pub email: String,
-    pub email_verified_at: Option<Timestamp>,
-    #[serde(skip)]
-    pub password: PasswordHash,
-    #[serde(skip)]
-    pub remember_token: Option<RememberToken>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/model"
+)
+
+type User struct {
+    ID              int64      `db:"id"`
+    Name            string     `db:"name"`
+    Email           string     `db:"email"`
+    EmailVerifiedAt *time.Time `db:"email_verified_at"`
+    Password        string     `db:"password" json:"-"`
+    RememberToken   *string    `db:"remember_token" json:"-"`
+    CreatedAt       time.Time  `db:"created_at"`
+    UpdatedAt       time.Time  `db:"updated_at"`
 }
 
-#[factory(User)]
-pub struct UserFactory;
+type UserFactory struct {
+    model.Factory[User]
+}
 
-impl UserFactory {
-    fn definition(fake: &mut Faker) -> impl IntoCreate<User> {
-        create!(User {
-            name: fake.name(),
-            email: fake.unique().email(),
-            email_verified_at: laravel::now(),
-            password: "password",
-        })
+func (f UserFactory) Definition(fake *model.Faker) model.Attributes {
+    return model.Attributes{
+        "Name":              fake.Name(),
+        "Email":             fake.Unique().Email(),
+        "EmailVerifiedAt":   foundation.Now(),
+        "Password":          "password",
     }
+}
 
-    pub fn unverified(self) -> Self {
-        self.state(|user, _| user.email_verified_at(None::<Timestamp>))
-    }
+func (f UserFactory) Unverified() UserFactory {
+    return f.State(func(user User, fake *model.Faker) model.Attributes {
+        return model.Attributes{"EmailVerifiedAt": nil}
+    })
 }
 ```
 
-A factory is a unit struct annotated with `#[factory(User)]`, which generates `User::factory()` on the model. Its `definition` method receives a `Faker` instance for generating [fake data](#fake-data) and returns the default attributes as a [`create!`](models.md#creating-models) expression. Additional methods on the factory define reusable [states](#factory-states).
+A factory is a unit struct registered with `models.UserFactory()`, which generates `models.UserFactory()` on the model. Its `definition` method receives a `Faker` instance for generating [fake data](#fake-data) and returns the default attributes as a [`Create`](models.md#creating-models) expression. Additional methods on the factory define reusable [states](#factory-states).
 
-Because `User::factory().create()` produces the same create builder as `create!(User { .. })`, model hooks, events, and [nested creates](models.md#creating-related-models-together) all run automatically. Each `create()` call executes inside a single transaction, so parent and child records commit or roll back together.
+Because `models.UserFactory().Create(ctx)` produces the same create builder as `create!(User { .. })`, model hooks, events, and [nested creates](models.md#creating-related-models-together) all run automatically. Each `create()` call executes inside a single transaction, so parent and child records commit or roll back together.
 
 <a name="defining-factories"></a>
 ## Defining factories
@@ -93,159 +98,187 @@ Because `User::factory().create()` produces the same create builder as `create!(
 <a name="where-factories-live"></a>
 ### Where factories live
 
-Define each model's factory directly below its model struct (as `User` does) and re-export it from `src/models/mod.rs`:
+Define each model's factory directly below its model struct (as `User` does) and re-export it from `models/`:
 
-```rust
-// src/models/mod.rs
-mod post;
-mod user;
+```go
+// models/models.go
+package models
 
-pub use post::{Post, PostFactory};
-pub use user::{User, UserFactory};
+// In Go, files in the same directory belong to the same package.
+// Exported types User, UserFactory, Post, and PostFactory are available.
 ```
 
 Keeping the factory next to the model means that when you add a new required column, the compiler error pointing to the factory is right in the same file.
 
-Callers using `User::factory()` only need to import `User`; exporting `UserFactory` allows helper functions and seeders to reference the factory type directly.
+Callers using `models.UserFactory()` only need to import `User`; exporting `UserFactory` allows helper functions and seeders to reference the factory type directly.
 
 <a name="parents-in-a-definition"></a>
 ### Parents in a definition
 
-Like any `create!` call, a factory definition must provide every required column without a database default, ensuring your factories stay in sync with your schema at compile time. For a `#[belongs_to]` relationship, you may assign another factory so each created post automatically gets its own author:
+Like any `Create` call, a factory definition must provide every required column without a database default, ensuring your factories stay in sync with your schema at compile time. For a `models.BelongsTo` relationship, you may assign another factory so each created post automatically gets its own author:
 
-```rust
-// src/models/post.rs
-use laravel::model::{Faker, IntoCreate, create, factory};
+```go
+// models/post.go
+package models
 
-use crate::models::User;
+import "github.com/deonthomasgy/laravel-go/framework/model"
 
-#[factory(Post)]
-pub struct PostFactory;
+type PostFactory struct {
+    model.Factory[Post]
+}
 
-impl PostFactory {
-    fn definition(fake: &mut Faker) -> impl IntoCreate<Post> {
-        create!(Post {
-            user: User::factory(),
-            title: fake.sentence(),
-            body: fake.paragraph(),
-        })
+func (f PostFactory) Definition(fake *model.Faker) model.Attributes {
+    return model.Attributes{
+        "User":  UserFactory(),
+        "Title": fake.Sentence(),
+        "Body":  fake.Paragraph(),
     }
 }
 ```
 
-The parent user is inserted alongside the post in the same transaction. Whenever a caller supplies an existing user through an override, [`for_`](#belongs-to), or [`has`](#has-one-and-has-many), Laravel skips the definition's `User::factory()` completely.
+The parent user is inserted alongside the post in the same transaction. Whenever a caller supplies an existing user through an override, [`For`](#belongs-to), or [`has`](#has-one-and-has-many), Laravel skips the definition's `models.UserFactory()` completely.
 
-[`#[morph_to]`](model-relationships.md#polymorphic-relationships) relationships also accept a factory, so a comment's definition may set `commentable: Post::factory()` while an override like `create!(Comment::factory() { commentable: &video })` attaches the comment to a video instead.
+[`models.MorphTo`](model-relationships.md#polymorphic-relationships) relationships also accept a factory, so a comment's definition may set `Commentable: models.PostFactory()` while an override like `models.CommentFactory().For("Commentable", video).Create(ctx)` attaches the comment to a video instead.
 
 <a name="factory-states"></a>
 ### Factory states
 
-Factory states let you define reusable modifications to a model's default attributes, such as a published post or a suspended user. Write each state as a method returning `Self` that calls `self.state(...)`, passing a closure that receives the create builder and `Faker`:
+Factory states let you define reusable modifications to a model's default attributes, such as a published post or a suspended user. Write each state as a method returning the receiver type that calls `self.state(...)`, passing a closure that receives the create builder and `Faker`:
 
-```rust
-// src/models/post.rs
-use laravel::time::ToSpan;
+```go
+// models/post.go
+package models
 
-impl PostFactory {
-    pub fn published(self) -> Self {
-        self.state(|post, _| post.published_at(laravel::now()))
-    }
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+)
 
-    pub fn scheduled(self) -> Self {
-        self.state(|post, fake| post.published_at(fake.future(1.week())))
-    }
+func (f PostFactory) Published() PostFactory {
+    return f.State(func(post Post, fake *model.Faker) model.Attributes {
+        return model.Attributes{"PublishedAt": foundation.Now()}
+    })
+}
+
+func (f PostFactory) Scheduled() PostFactory {
+    return f.State(func(post Post, fake *model.Faker) model.Attributes {
+        return model.Attributes{"PublishedAt": fake.Future(7 * 24 * time.Hour)}
+    })
 }
 ```
 
 States run after `definition` in the order you chain them, with later states overriding earlier values for the same column. Because the closure executes once per created row, capture any state parameter by value and pass it to the column setter by reference:
 
-```rust
-impl PostFactory {
-    pub fn titled(self, title: impl Into<String>) -> Self {
-        let title = title.into();
-        self.state(move |post, _| post.title(&title))
-    }
+```go
+func (f PostFactory) Titled(title string) PostFactory {
+    return f.State(func(post Post, fake *model.Faker) model.Attributes {
+        return model.Attributes{"Title": title}
+    })
 }
 ```
 
 For a one-off tweak inside a test, call `state` inline:
 
-```rust
-let post = Post::factory()
-    .state(|post, _| post.title("Draft"))
-    .create()
-    .await?;
+```go
+post, err := models.PostFactory().
+    State(func(post models.Post, fake *model.Faker) model.Attributes {
+        return model.Attributes{"Title": "Draft"}
+    }).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
 <a name="creating-models-with-factories"></a>
 ## Creating models with factories
 
-Call `create()` and await it to insert a model and return it, or chain `count(n)` before `create()` to insert multiple records and return a `Vec`:
+Call `create()` and await it to insert a model and return it, or chain `count(n)` before `create()` to insert multiple records and return a `[]T`:
 
-```rust
-use app::models::User;
+```go
+import "github.com/deonthomasgy/laravel-go/app/models"
 
-let user = User::factory().create().await?;
+user, err := models.UserFactory().Create(ctx)
+if err != nil {
+    return err
+}
 
-let users = User::factory()
-    .unverified()
-    .count(3)
-    .create()
-    .await?;
+users, err := models.UserFactory().
+    Unverified().
+    Count(3).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
-Always call custom factory state methods before `count`. Calling `count` transitions the builder into `Many<User>`, which supports `state`, `sequence`, and relationship helpers, but not custom methods defined on `UserFactory` (so `User::factory().count(3).unverified()` will not compile).
+Always call custom factory state methods before `count`. Calling `count` transitions the builder into `Many<User>`, which supports `state`, `sequence`, and relationship helpers, but not custom methods defined on `UserFactory` (so `models.UserFactory().Count(3).Unverified()` will not compile).
 
 Model hooks and `Created` events fire for every created record. To suppress events when creating models, chain `quietly()`:
 
-```rust
-let users = User::factory().count(50).create().quietly().await?;
+```go
+users, err := models.UserFactory().Count(50).Quietly().Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
 > [!NOTE]
-> When running factories inside a [database seeder](seeding.md#muting-model-events), you can mute model events for the entire seeder using `#[seeder(without_events)]` instead of chaining `quietly()` on each call.
+> When running factories inside a [database seeder](seeding.md#muting-model-events), you can mute model events for the entire seeder using `seeder.WithoutEvents` instead of chaining `quietly()` on each call.
 
 <a name="overriding-columns"></a>
 ### Overriding columns
 
-To override specific attributes when creating a record, pass the factory to `create!`. Column names and value types are still checked at compile time:
+To override specific attributes when creating a record, pass the factory to `Create`. Column names and value types are still checked at compile time:
 
-```rust
-use laravel::model::create;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/model"
 
-let taylor = create!(User::factory() {
-    name: "Taylor",
-    email: "taylor@laravel.com",
+taylor, err := models.UserFactory().Create(ctx, model.Attributes{
+    "Name":  "Taylor",
+    "Email": "taylor@laravel.com",
 })
-.await?;
+if err != nil {
+    return err
+}
 ```
 
 You may also chain column setters directly after `create()`, which pairs naturally with factory states:
 
-```rust
-let abigail = User::factory()
-    .unverified()
-    .create()
-    .name("Abigail")
-    .await?;
+```go
+abigail, err := models.UserFactory().
+    Unverified().
+    Create(ctx, model.Attributes{"Name": "Abigail"})
+if err != nil {
+    return err
+}
 ```
 
 You can combine attribute overrides with [`has`](#has-one-and-has-many) to create related models at the same time:
 
-```rust
-let user = create!(User::factory() { name: "Taylor" })
-    .has(User::posts, Post::factory().count(3))
-    .await?;
+```go
+user, err := models.UserFactory().
+    Create(ctx, model.Attributes{"Name": "Taylor"})
+if err != nil {
+    return err
+}
+
+err = user.Has(models.UserPosts, models.PostFactory().Count(3))
+if err != nil {
+    return err
+}
 ```
 
-To create multiple records with distinct overrides, pass a list to `create!`:
+To create multiple records with distinct overrides, pass a list to `Create`:
 
-```rust
-let users = create!([
-    User::factory() { name: "Taylor" },
-    User::factory() { name: "Abigail" },
-])
-.await?;
+```go
+users, err := models.UserFactory().CreateMany(ctx, []model.Attributes{
+    {"Name": "Taylor"},
+    {"Name": "Abigail"},
+})
+if err != nil {
+    return err
+}
 ```
 
 <a name="sequences"></a>
@@ -253,14 +286,21 @@ let users = create!([
 
 Use `sequence` when an attribute should vary from one generated record to the next. The closure receives the create builder, `Faker`, and the zero-based row index. For example, this creates ten users with every second user verified:
 
-```rust
-let users = User::factory()
-    .count(10)
-    .sequence(|user, _, index| {
-        user.email_verified_at((index % 2 == 0).then(laravel::now))
-    })
-    .create()
-    .await?;
+```go
+users, err := models.UserFactory().
+    Count(10).
+    Sequence(func(user models.User, fake *model.Faker, index int) model.Attributes {
+        var verifiedAt *time.Time
+        if index % 2 == 0 {
+            now := foundation.Now()
+            verifiedAt = &now
+        }
+        return model.Attributes{"EmailVerifiedAt": verifiedAt}
+    }).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
 <a name="factory-relationships"></a>
@@ -269,193 +309,238 @@ let users = User::factory()
 <a name="has-one-and-has-many"></a>
 ### Has one and has many
 
-Use `has` to create related child models for each parent record through a `#[has_one]` or `#[has_many]` relationship:
+Use `has` to create related child models for each parent record through a `models.HasOne` or `models.HasMany` relationship:
 
-```rust
-let user = User::factory()
-    .has(User::posts, Post::factory().published().count(3))
-    .create()
-    .await?;
+```go
+user, err := models.UserFactory().
+    Has(models.UserPosts, models.PostFactory().Published().Count(3)).
+    Create(ctx)
+if err != nil {
+    return err
+}
 
-assert_eq!(user.posts.len(), 3);
+// Assuming user.Posts is loaded or accessible
+assert.Equal(t, 3, len(user.Posts))
 ```
 
-Laravel sets each child's foreign key to the new parent's ID and hydrates the relationship on the returned models automatically, so `user.posts` holds the three posts and each post's `user` holds the new user without extra queries. Children created through `#[morph_one]` or `#[morph_many]` also populate their `#[morph_to]` field automatically. You may nest `has` calls and combine them with `count` to build multi-level trees:
+Laravel sets each child's foreign key to the new parent's ID and hydrates the relationship on the returned models automatically, so `user.posts` holds the three posts and each post's `user` holds the new user without extra queries. Children created through `models.MorphOne` or `models.MorphMany` also populate their `models.MorphTo` field automatically. You may nest `has` calls and combine them with `count` to build multi-level trees:
 
-```rust
-let users = User::factory()
-    .count(5)
-    .has(
-        User::posts,
-        Post::factory()
-            .count(3)
-            .has(Post::comments, Comment::factory().count(2)),
-    )
-    .create()
-    .await?;
+```go
+users, err := models.UserFactory().
+    Count(5).
+    Has(
+        models.UserPosts,
+        models.PostFactory().
+            Count(3).
+            Has(models.PostComments, models.CommentFactory().Count(2)),
+    ).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
-This creates 5 users, 15 posts, and 30 comments in one transaction. Passing a factory for the wrong model type, such as `has(User::posts, Comment::factory())`, fails to compile.
+This creates 5 users, 15 posts, and 30 comments in one transaction. Passing a factory for the wrong model type, such as `Has(models.UserPosts, models.CommentFactory())`, fails to compile.
 
-Because a [`#[has_one]`](model-relationships.md#has-one-and-has-many) relationship holds a single record (such as `profile: HasOne<Option<Profile>>`), pass a single factory without `count`:
+Because a [`models.HasOne`](model-relationships.md#has-one-and-has-many) relationship holds a single record (such as `Profile *models.Profile`), pass a single factory without `count`:
 
-```rust
-let user = User::factory()
-    .has(User::profile, Profile::factory())
-    .create()
-    .await?;
+```go
+user, err := models.UserFactory().
+    Has(models.UserProfile, models.ProfileFactory()).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
 <a name="belongs-to"></a>
 ### Belongs to
 
-Use `for_` to associate created models with a shared parent through a `#[belongs_to]` relationship. It accepts either an existing model or another factory:
+Use `For` to associate created models with a shared parent through a `models.BelongsTo` relationship. It accepts either an existing model or another factory:
 
-```rust
-let user = User::factory().create().await?;
+```go
+user, err := models.UserFactory().Create(ctx)
+if err != nil {
+    return err
+}
 
-let posts = Post::factory()
-    .count(3)
-    .for_(Post::user, &user)
-    .create()
-    .await?;
+posts, err := models.PostFactory().
+    Count(3).
+    For(models.PostUser, user).
+    Create(ctx)
+if err != nil {
+    return err
+}
 
-let posts = Post::factory()
-    .count(3)
-    .for_(Post::user, User::factory().unverified())
-    .create()
-    .await?;
+posts, err = models.PostFactory().
+    Count(3).
+    For(models.PostUser, models.UserFactory().Unverified()).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
-The first call associates all three posts with `user`. The second creates a single unverified user and assigns all three posts to that user. In both cases, the definition's default `user: User::factory()` is skipped so no extra users are created.
+The first call associates all three posts with `user`. The second creates a single unverified user and assigns all three posts to that user. In both cases, the definition's default `User: models.UserFactory()` is skipped so no extra users are created.
 
-`for_` also supports [`#[morph_to]`](model-relationships.md#polymorphic-relationships) relationships with any target model or factory listed in the polymorphic enum:
+`For` also supports [`models.MorphTo`](model-relationships.md#polymorphic-relationships) relationships with any target model or factory listed in the polymorphic enum:
 
-```rust
-let comments = Comment::factory()
-    .count(3)
-    .for_(Comment::commentable, &video)
-    .create()
-    .await?;
+```go
+comments, err := models.CommentFactory().
+    Count(3).
+    For(models.CommentCommentable, video).
+    Create(ctx)
+if err != nil {
+    return err
+}
 
-let comments = Comment::factory()
-    .count(3)
-    .for_(Comment::commentable, Post::factory())
-    .create()
-    .await?;
+comments, err = models.CommentFactory().
+    Count(3).
+    For(models.CommentCommentable, models.PostFactory()).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
-The first argument must be a `#[belongs_to]` or `#[morph_to]` relationship descriptor on the model (such as `Post::user`), and passing a `create!` expression instead of a model or factory fails to compile. If a model has multiple relationships to the same target type, such as a category's `parent` and `children`, passing the wrong direction (`Category::children`) panics with a message pointing to the fix.
+The first argument must be a `models.BelongsTo` or `models.MorphTo` relationship descriptor on the model (such as `models.PostUser`), and passing a `Create` expression instead of a model or factory fails to compile. If a model has multiple relationships to the same target type, such as a category's `parent` and `children`, passing the wrong direction (`models.CategoryChildren`) panics with a message pointing to the fix.
 
 <a name="belongs-to-many"></a>
 ### Belongs to many
 
-When called on a `#[belongs_to_many]` relationship, `has` either creates new related models and attaches them via the join table, or attaches existing models:
+When called on a `models.BelongsToMany` relationship, `has` either creates new related models and attaches them via the join table, or attaches existing models:
 
-```rust
-let post = Post::factory()
-    .has(Post::tags, Tag::factory().count(3))
-    .create()
-    .await?;
+```go
+post, err := models.PostFactory().
+    Has(models.PostTags, models.TagFactory().Count(3)).
+    Create(ctx)
+if err != nil {
+    return err
+}
 
-let tags = Tag::factory().count(3).create().await?;
+tags, err := models.TagFactory().Count(3).Create(ctx)
+if err != nil {
+    return err
+}
 
-let posts = Post::factory()
-    .count(5)
-    .has(Post::tags, &tags)
-    .create()
-    .await?;
+posts, err := models.PostFactory().
+    Count(5).
+    Has(models.PostTags, tags).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
-The second call attaches the same three tags to every one of the five posts, with `post.tags` populated on each returned post. Just like [`attach`](model-relationships.md#attaching-and-syncing-join-rows), `has` accepts a single model, an array, a `Vec`, or a slice by value or by reference. To populate extra columns on the join table, pass a tuple containing the related models and [`db::values!`](queries.md#inserts):
+The second call attaches the same three tags to every one of the five posts, with `post.tags` populated on each returned post. Just like [`attach`](model-relationships.md#attaching-and-syncing-join-rows), `has` accepts a single model, an array, a `[]T`, or a slice by value or by reference. To populate extra columns on the join table, pass a tuple containing the related models and [`database.Values`](queries.md#inserts):
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let post = Post::factory()
-    .has(Post::tags, (Tag::factory().count(2), db::values! { pinned: true }))
-    .create()
-    .await?;
+post, err := models.PostFactory().
+    Has(models.PostTags, models.TagFactory().Count(2), database.Values{"pinned": true}).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
 If the join columns depend on each attached model's position, pass a closure receiving the zero-based index instead:
 
-```rust
-let post = Post::factory()
-    .has(
-        Post::tags,
-        (&tags, |index: usize| db::values! { pinned: index == 0 }),
-    )
-    .create()
-    .await?;
+```go
+post, err := models.PostFactory().
+    Has(
+        models.PostTags,
+        tags,
+        func(index int) database.Values { return database.Values{"pinned": index == 0} },
+    ).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
 For relationships declared with a [typed join row](model-relationships.md#defining-join-row-models) such as `BelongsToMany<Role, Membership>`, pass the join attributes using `joined!`:
 
-```rust
-use laravel::model::joined;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/model"
 
-let user = User::factory()
-    .has(
-        User::roles,
-        (Role::factory(), joined!(Membership { level: "owner" })),
-    )
-    .create()
-    .await?;
+user, err := models.UserFactory().
+    Has(
+        models.UserRoles,
+        models.RoleFactory(),
+        models.Membership{Level: "owner"},
+    ).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
-Because the factory does not re-query typed join rows after inserting them, call `load(User::roles)` before reading join row fields.
+Because the factory does not re-query typed join rows after inserting them, call `Load(models.UserRoles)` before reading join row fields.
 
-`has` also works across [`#[morph_to_many]` and `#[morphed_by_many]`](model-relationships.md#many-to-many-polymorphic-relationships) relationships and populates the type column on each join row. Relationships declared with a join row, such as `MorphToMany<Tag, Tagging>`, do not hydrate the created tags automatically, so call `load(Post::tags)` before reading them.
+`has` also works across [`models.MorphToMany` and `models.MorphedByMany`](model-relationships.md#many-to-many-polymorphic-relationships) relationships and populates the type column on each join row. Relationships declared with a join row, such as `MorphToMany<Tag, Tagging>`, do not hydrate the created tags automatically, so call `Load(models.PostTags)` before reading them.
 
 <a name="recycling-models"></a>
 ### Recycling models
 
-When a comment references both a post and a user, and the post also references a user, `Comment::factory().create()` would normally create two separate users. `recycle` reuses an existing model across every factory in the create tree, including nested parents and children, wherever that model type would otherwise be created:
+When a comment references both a post and a user, and the post also references a user, `models.CommentFactory().Create(ctx)` would normally create two separate users. `recycle` reuses an existing model across every factory in the create tree, including nested parents and children, wherever that model type would otherwise be created:
 
-```rust
-let user = User::factory().create().await?;
+```go
+user, err := models.UserFactory().Create(ctx)
+if err != nil {
+    return err
+}
 
-let comments = Comment::factory()
-    .count(3)
-    .recycle(&user)
-    .create()
-    .await?;
+comments, err := models.CommentFactory().
+    Count(3).
+    Recycle(user).
+    Create(ctx)
+if err != nil {
+    return err
+}
 ```
 
-Every comment and every post is now associated with `user`. `recycle` also reaches factories passed to `for_`, so `Comment::factory().for_(Comment::post, Post::factory()).recycle(&user)` creates one post for `user`. You may also pass a slice such as `&users` to pick one model at random for each parent.
+Every comment and every post is now associated with `user`. `recycle` also reaches factories passed to `For`, so `models.CommentFactory().For(models.CommentPost, models.PostFactory()).Recycle(user)` creates one post for `user`. You may also pass a slice such as `&users` to pick one model at random for each parent.
 
-You may also call `recycle` on a `create!` override:
+You may also call `recycle` on a `Create` override:
 
-```rust
-let comment = create!(Comment::factory() { body: "Thanks!" })
-    .recycle(&user)
-    .await?;
+```go
+comment, err := models.CommentFactory().
+    Recycle(user).
+    Create(ctx, model.Attributes{"Body": "Thanks!"})
+if err != nil {
+    return err
+}
 ```
 
 <a name="after-creating-callbacks"></a>
 ## After creating callbacks
 
-When creating a row requires extra work beyond its columns or direct relationships, use `after_creating` to run an async closure with each created model inside the factory's transaction. For example, the `admin` state below finds or creates a shared `"admin"` role and attaches it to every user created with `User::factory().admin()`:
+When creating a row requires extra work beyond its columns or direct relationships, use `AfterCreating` to run an asynchronous closure with each created model inside the factory's transaction. For example, the `admin` state below finds or creates a shared `"admin"` role and attaches it to every user created with `models.UserFactory().Admin()`:
 
-```rust
-// src/models/user.rs
-use crate::models::Role;
+```go
+// models/user.go
+package models
 
-impl UserFactory {
-    pub fn admin(self) -> Self {
-        self.after_creating(|user| async move {
-            let role = Role::first_or_create(
-                Role::name.eq("admin"),
-                create!(Role { name: "admin" }),
-            )
-            .await?;
+import (
+    "context"
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/model"
+)
 
-            user.roles().attach(&role).await?;
+func (f UserFactory) Admin() UserFactory {
+    return f.AfterCreating(func(ctx context.Context, user *User) error {
+        role, err := RoleFirstOrCreate(ctx,
+            database.Where("name", "=", "admin"),
+            model.Attributes{"Name": "admin"},
+        )
+        if err != nil {
+            return err
+        }
 
-            Ok(())
-        })
-    }
+        return user.Roles().Attach(ctx, role)
+    })
 }
 ```
 
@@ -466,19 +551,22 @@ The closure receives each model with any factory-created relationships already l
 
 When seeding thousands of rows that you do not need returned as hydrated models, call `insert()` instead of `create()`. It writes rows using batched multi-row `INSERT` statements and returns `()`:
 
-```rust
-let users = User::factory().count(10).create().await?;
-let posts = Post::factory().count(50).recycle(&users).create().await?;
+```go
+users, err := models.UserFactory().Count(10).Create(ctx)
+if err != nil { return err }
 
-Comment::factory()
-    .count(10_000)
-    .recycle(&users)
-    .recycle(&posts)
-    .insert()
-    .await?;
+posts, err := models.PostFactory().Count(50).Recycle(users).Create(ctx)
+if err != nil { return err }
+
+err = models.CommentFactory().
+    Count(10000).
+    Recycle(users).
+    Recycle(posts).
+    Insert(ctx)
+if err != nil { return err }
 ```
 
-`insert` sets timestamps automatically, but skips model hooks, events, and `after_creating` callbacks. Because it cannot create nested parent rows, supply existing parents via `recycle`, `for_`, or explicit foreign keys in a state; otherwise the call returns an error before executing.
+`insert` sets timestamps automatically, but skips model hooks, events, and `AfterCreating` callbacks. Because it cannot create nested parent rows, supply existing parents via `recycle`, `For`, or explicit foreign keys in a state; otherwise the call returns an error before executing.
 
 <a name="fake-data"></a>
 ## Fake data
@@ -487,15 +575,15 @@ Factory definitions, states, and sequences receive a `Faker` instance that gener
 
 | Method | Returns |
 | --- | --- |
-| `name()`, `first_name()`, `last_name()`, `user_name()` | A person's name, or part of one |
+| `name()`, `FirstName()`, `LastName()`, `UserName()` | A person's name, or part of one |
 | `email()` | An address at `example.com`, `example.org`, or `example.net`, which can't receive mail |
 | `word()`, `words(5)`, `slug()`, `sentence()`, `paragraph()`, `paragraphs(3)` | Lorem ipsum text and hyphenated slugs |
 | `number(1..=100)`, `decimal(1..=999, 2)`, `float(0.0..=5.0)` | An integer, `Decimal`, or `f64` in the range |
 | `boolean(25)` | `true` 25% of the time |
 | `pick(&["draft", "review", "live"])` | One of the items |
 | `past(30.days())`, `future(1.week())`, `between(start, end)` | A `Timestamp` before, after, or between times |
-| `past_date(30.days())`, `future_date(1.year())`, `date_between(start, end)` | A `Date` before, after, or between calendar dates |
-| `company()`, `street_address()`, `city()`, `state()`, `postal_code()`, `country()`, `country_code()`, `phone_number()` | Address book data |
+| `PastDate(30 * 24 * time.Hour)`, `FutureDate(365 * 24 * time.Hour)`, `DateBetween(start, end)` | A `Date` before, after, or between calendar dates |
+| `company()`, `StreetAddress()`, `city()`, `state()`, `PostalCode()`, `country()`, `CountryCode()`, `PhoneNumber()` | Address book data |
 | `url()`, `ipv4()`, `ipv6()` | Web and network addresses reserved for examples and documentation |
 | `uuid()`, `ulid()`, `alphanumeric(10)` | Identifiers |
 
@@ -504,11 +592,11 @@ Factory definitions, states, and sequences receive a `Faker` instance that gener
 
 For columns with a unique index, such as `email`, chain `unique()` on `Faker` so generated values do not repeat within the running application:
 
-```rust
-create!(User {
-    name: fake.name(),
-    email: fake.unique().email(),
-    password: "password",
+```go
+models.UserFactory().Create(ctx, model.Attributes{
+    "Name":     fake.Name(),
+    "Email":    fake.Unique().Email(),
+    "Password": "password",
 })
 ```
 
@@ -517,45 +605,51 @@ When a generated value repeats several times in a row, `unique()` appends a numb
 <a name="passwords"></a>
 ### Passwords
 
-When a factory assigns a plain-text string to a `PasswordHash` column (such as `password: "password"`), Laravel caches the bcrypt hash per application so creating 1,000 test users computes only one hash instead of 1,000. Calls to `create!` outside a factory always compute a fresh hash.
+When a factory assigns a plain-text string to a `PasswordHash` column (such as `password: "password"`), Laravel caches the bcrypt hash per application so creating 1,000 test users computes only one hash instead of 1,000. Calls to `Create` outside a factory always compute a fresh hash.
 
 <a name="repeatable-values"></a>
 ### Repeatable values
 
-When a test fails on a fake value, you want the next run to fail on that value again. Tests marked with `#[laravel::test]` seed the application's faker from the test's name, so a test gets the same fake values each time it runs.
+When a test fails on a fake value, you want the next run to fail on that value again. Tests defined with `func TestFeature(t *testing.T)` seed the application's faker from the test's name, so a test gets the same fake values each time it runs.
 
-If you'd like repeatable values outside a test, such as in a seeder that builds a demo database, call `Faker::seed` with a seed of your own:
+If you'd like repeatable values outside a test, such as in a seeder that builds a demo database, call `model.FakerSeed` with a seed of your own:
 
-```rust
-use laravel::model::Faker;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/model"
 
-Faker::seed(42);
+model.FakerSeed(42)
 ```
 
 <a name="testing-with-factories"></a>
 ## Testing with factories
 
-In tests, use factories to set up your database state, send requests, and verify the result with [`assert_model_exists`, `assert_model_missing`, and the other database assertions](testing.md#database-assertions):
+In tests, use factories to set up your database state, send requests, and verify the result with [`testing.AssertModelExists`, `testing.AssertModelMissing`, and the other database assertions](testing.md#database-assertions):
 
-```rust
-// tests/posts.rs
-use laravel::testing::prelude::*;
+```go
+// tests/posts_test.go
+package tests
 
-use app::models::{Post, User};
+import (
+    "testing"
+    "fmt"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-#[laravel::test]
-async fn users_can_delete_their_posts(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let post = Post::factory().for_(Post::user, &user).create().await?;
+func TestUsersCanDeleteTheirPosts(t *testing.T) {
+    app := foundation.New(nil)
+    ctx := foundation.Context()
 
-    app.delete(&format!("/posts/{}", post.id))
-        .acting_as(&user)
-        .await
-        .assert_redirect();
+    user, _ := models.UserFactory().Create(ctx)
+    post, _ := models.PostFactory().For(models.PostUser, user).Create(ctx)
 
-    app.assert_model_missing(&post).await;
+    testing.Request(app, "DELETE", fmt.Sprintf("/posts/%d", post.ID)).
+        ActingAs(user).
+        Send().
+        AssertRedirect()
 
-    Ok(())
+    testing.AssertModelMissing(t, post)
 }
 ```
 

@@ -1,0 +1,151 @@
+{
+  "development": {
+    "#[policy]": "`policy:\"...\"`"
+  },
+  "structure": {
+    "inertia::render(\"Welcome\", ...)": "inertia.Render(r, \"Welcome\", value)",
+    "#[laravel::test]": "func TestFeature(t *testing.T)"
+  },
+  "container": {
+    "laravel::mail::to(..)": "mail.To(user)"
+  },
+  "context": {
+    "tokio::spawn": "go func() { work() }()",
+    "laravel::task::spawn": "go func() { work() }()"
+  },
+  "requests": {
+    "to_str": "string(value)",
+    "#[validate(..)]": "`validate:\"required\"`",
+    "content_type": "WithHeader(\"Content-Type\", \"application/json\")"
+  },
+  "validation": {
+    "#[validate(...)]": "`validate:\"required\"`",
+    "#[serde(rename_all = \"snake_case\")]": "`json:\"field_name\"`",
+    "#[transform(..)]": "`transform:\"value\"`",
+    "#[validate(form = \"...\")]": "`validate:\"form=value\"`",
+    "#[validate(..)]": "`validate:\"required\"`",
+    "not_regex(r\"(?i)admin\")": "not_regex=(?i)admin",
+    "Rule::unique(..).ignore(id)": "Rule().Unique(\"table\", \"column\").Ignore(id)",
+    "value.as_str()": "value.String()"
+  },
+  "responses": {
+    "content_type": "WithHeader(\"Content-Type\", \"application/json\")"
+  },
+  "urls": {
+    "ValidateSignature::ignore(...)": "middleware.ValidateSignature(middleware.WithIgnoreParams(\"utm_source\"))"
+  },
+  "csrf": {
+    "csrf_field()": "CSRFField()",
+    "csrf_token()": "CSRFToken()"
+  },
+  "tracing": {
+    "tokio::spawn": "go func() { work() }()"
+  },
+  "inertia": {
+    "{{ vite_react_refresh() }}": "{{ ViteReactRefresh() }}",
+    "inertia::lazy(async \\|\\| { .. })": "inertia.Lazy(func() any { return value })",
+    "inertia::optional(..)": "inertia.Optional(value)",
+    "inertia::once(..)": "inertia.Once(value)",
+    "inertia::scroll_with(async \\|\\| { .. })": "inertia.ScrollWith(func() any { return value })",
+    "#[derive(Event)]": "`event:\"...\"`",
+    "has_any(&[..])": "HasAny([]string{\"value\"})"
+  },
+  "views": {
+    "into_string()": "string(value)",
+    "namespace::": "\"namespace/\"",
+    "billing::invoice": "\"billing/invoice\""
+  },
+  "templates": {
+    "{{ vite_react_refresh() }}": "{{ ViteReactRefresh() }}",
+    "vite_react_refresh()": "ViteReactRefresh()",
+    "csp_nonce()": "CSPNonce()",
+    "vendor_asset": "VendorAsset",
+    "{{ vendor_asset(\"inspire\", \"inspire.css\") }}": "{{ VendorAsset(\"inspire\", \"inspire.css\") }}",
+    "csrf_field()": "CSRFField()",
+    "csrf_token()": "CSRFToken()",
+    "for_humans": "ForHumans",
+    "compact_for_humans": "CompactForHumans"
+  },
+  "head": {
+    "head::merge(...)": "head.Merge(other)"
+  },
+  "cache": {
+    "laravel::task::spawn": "go func() { work() }()",
+    "tokio::spawn": "go func() { work() }()"
+  },
+  "tasks": {
+    "tokio::spawn": "go func() { work() }()",
+    "#[command(\"feeds:watch\", long_running, with_ticks)]": "console.Register(\"feeds:watch\", console.LongRunning(), console.WithTicks())"
+  },
+  "console": {
+    "#[arg(..)]": "`flag:\"value\"`",
+    "#[arg(long)]": "`flag:\"value\"`",
+    "#[laravel::console::command(long_running)]": "console.Register(\"command\", console.LongRunning())",
+    "#[command(\"feeds:watch\", long_running, with_ticks)]": "console.Register(\"feeds:watch\", console.LongRunning(), console.WithTicks())"
+  },
+  "events": {
+    "#[listener(queued, debounce_for = 1.minutes(), max_wait = 5.minutes())]": "events.ListenQueued(handler, events.WithDebounce(time.Minute, 5*time.Minute))"
+  },
+  "filesystem": {
+    ".public_url(..)": ".PublicURL(\"https://example.com/asset\")"
+  },
+  "http-client": {
+    "laravel::task::spawn": "go func() { work() }()",
+    "tokio::spawn": "go func() { work() }()"
+  },
+  "packages": {
+    "route!(example_package::inspire)?": "router.Get(\"/inspire\", handler)",
+    "view(\"inspire::quote\", data! { quote })": "view.Render(\"inspire/quote\", map[string]any{\"quote\": quote})",
+    "vendor_asset": "VendorAsset",
+    ".with_envs(..)": ".WithEnv(map[string]string{\"KEY\": \"value\"})",
+    ".with_routing(..)": ".WithRouting(router)",
+    "#[laravel::test]": "func TestFeature(t *testing.T)"
+  },
+  "queues": {
+    "app.job(..).in_batch()": "app.Job(job).InBatch()"
+  },
+  "scheduling": {
+    "#[laravel::test]": "func TestFeature(t *testing.T)"
+  },
+  "workflows": {
+    ".to_string()": ".String()"
+  },
+  "models": {
+    "#[serde(rename_all = \"snake_case\")]": "`json:\"field_name\"`"
+  },
+  "factories": {
+    "#[laravel::test]": "func TestFeature(t *testing.T)"
+  },
+  "search": {
+    "Post::search(\"rust\")": "search.For(ctx, &Post{}).Search(\"go\")"
+  },
+  "authentication": {
+    "#[laravel::auth::page(..)]": "auth.Page(\"auth/VerifyEmail\")",
+    "#[laravel::auth::page(login)]": "auth.Page(\"auth/Login\")",
+    "#[laravel::auth::page(home)]": "inertia.Page(\"Home\")",
+    "#[laravel::auth::page(reset_password)]": "auth.Page(\"auth/ResetPassword\")",
+    "#[laravel::auth::page(verification_notice)]": "auth.Page(\"auth/VerifyEmail\")",
+    "#[laravel::auth::page(verify_email)]": "auth.Page(\"auth/VerifyEmail\")"
+  },
+  "authorization": {
+    "#[policy]": "`policy:\"...\"`"
+  },
+  "verification": {
+    "#[laravel::auth::page(..)]": "auth.Page(\"auth/VerifyEmail\")",
+    "#[laravel::auth::page(verify_email)]": "auth.Page(\"auth/VerifyEmail\")"
+  },
+  "passwords": {
+    "#[laravel::auth::page(reset_password)]": "auth.Page(\"auth/ResetPassword\")"
+  },
+  "time": {
+    "for_humans": "ForHumans",
+    "compact_for_humans": "CompactForHumans"
+  },
+  "strings": {
+    ".to_string()": ".String()"
+  },
+  "testing": {
+    "#[laravel::test]": "func TestFeature(t *testing.T)",
+    "has_any(&[..])": "HasAny([]string{\"value\"})"
+  }
+}

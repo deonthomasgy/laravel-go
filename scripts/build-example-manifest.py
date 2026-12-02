@@ -121,7 +121,7 @@ def main() -> int:
     manifest = {
         "version": 1,
         "source": "laravel/rust-framework@0.x/docs",
-        "description": "Laravel reference code examples copied verbatim into the Laravel Go documentation.",
+        "description": "Upstream Laravel Rust reference examples tracked as the source for the Laravel Go example catalog.",
         "totalPages": len(pages),
         "totalExamples": total_examples,
         "pages": pages,

@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Session
 
@@ -20,7 +20,7 @@
 
 Since HTTP is stateless, sessions provide a way to store information about a user across multiple requests. For example, sessions keep track of who is logged in, store the color theme a user selected, or carry a status message across a redirect.
 
-Laravel's `StartSession` middleware loads the session at the beginning of each request and saves it when the response is sent. Because the `web` [middleware group](middleware.md#middleware-groups) includes `StartSession`, every route in `src/routes/web.rs` automatically has access to the session. Routes in `src/routes/api.rs` are stateless and don't start a session.
+Laravel's `StartSession` middleware loads the session at the beginning of each request and saves it when the response is sent. Because the `web` [middleware group](middleware.md#middleware-groups) includes `StartSession`, every route in `routes/web.go` automatically has access to the session. Routes in `routes/api.go` are stateless and don't start a session.
 
 <a name="configuration"></a>
 ### Configuration
@@ -58,30 +58,31 @@ The `cookie` driver works well as long as your sessions stay small. Browsers ign
 <a name="the-database-session-table"></a>
 ### The database session table
 
-The `database` driver stores sessions in a `sessions` table. New applications include this table in their initial migration alongside the `users` table. If your application doesn't have it yet, add a [migration](migrations.md) that holds only the `session::table!` macro, which creates the table:
+The `database` driver stores sessions in a `sessions` table. New applications include this table in their initial migration alongside the `users` table. If your application doesn't have it yet, add a [migration](migrations.md) that holds only the `session.Table(tx)` macro, which creates the table:
 
-```rust
-// database/migrations/2026_01_01_000000_create_sessions_table.rs
-laravel::session::table!();
+```go
+// database/migrations/2026_01_01_000000_create_sessions_table.go
+session.Table(tx)
 ```
 
-If you'd like to change the table, such as storing UUIDs in `user_id` because your users use UUIDs as primary keys, replace the macro with the migration it stands for and edit it. For UUIDs, define `user_id` with `table.uuid("user_id")`:
+If you'd like to change the table, such as storing UUIDs in `user_id` because your users use UUIDs as primary keys, replace the macro with the migration it stands for and edit it. For UUIDs, define `user_id` with `table.UUID("user_id")`:
 
-```rust
-// database/migrations/2026_01_01_000000_create_sessions_table.rs
-use laravel::db::AnyTransaction;
+```go
+// database/migrations/2026_01_01_000000_create_sessions_table.go
+import (
+    "context"
+    "github.com/deonthomasgy/laravel-go/framework/db"
+)
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.schema()
-        .create("sessions", |table| {
-            table.string("id").primary();
-            table.big_integer("user_id").nullable().index();
-            table.string("ip_address").length(45).nullable();
-            table.text("user_agent").nullable();
-            table.long_text("payload");
-            table.timestamp("last_activity").index();
-        })
-        .await
+func Migrate(ctx context.Context, tx db.Transaction) error {
+    return tx.Schema().Create("sessions", func(table *db.Blueprint) {
+        table.String("id").Primary()
+        table.BigInteger("user_id").Nullable().Index()
+        table.String("ip_address").Length(45).Nullable()
+        table.Text("user_agent").Nullable()
+        table.LongText("payload")
+        table.Timestamp("last_activity").Index()
+    })
 }
 ```
 
@@ -89,31 +90,30 @@ Each row records the signed-in user's ID, IP address, and user agent from the se
 
 By default, the `database` driver uses your default [database connection](database.md#configuration) and a table named `sessions`. To use a different connection or table name, set `SESSION_CONNECTION` or `SESSION_TABLE`.
 
-You don't need to schedule a cleanup job, because Laravel automatically deletes expired rows on 2 out of every 100 requests using a [lottery](lottery.md). To customize these cleanup odds, set the `lottery` field in `src/config/session.rs`:
+You don't need to schedule a cleanup job, because Laravel automatically deletes expired rows on 2 out of every 100 requests using a [lottery](lottery.md). To customize these cleanup odds, set the `lottery` field in `config/session.go`:
 
-```rust
-// src/config/session.rs
-use laravel::config::session::Session;
-use laravel::config::{self, Env};
-use laravel::lottery::Lottery;
+```go
+// config/session.go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/config"
+    "github.com/deonthomasgy/laravel-go/framework/session"
+    "github.com/deonthomasgy/laravel-go/framework/lottery"
+)
 
-#[config::section]
-fn session(env: &Env) -> Session {
-    Session {
-        lottery: Lottery::odds(1, 50),
-        ..Session::from_env(env)
-    }
+func RegisterSession(env *config.Env) session.Config {
+    cfg := session.FromEnv(env)
+    cfg.Lottery = lottery.Odds(1, 50)
+    return cfg
 }
 ```
 
 <a name="redis-sessions"></a>
 ### Redis sessions
 
-To store sessions in Redis, add Laravel's `redis` Go tooling feature to `laravel-rust` in your `Cargo.toml`:
+To store sessions in Redis, add Laravel's `redis` Go feature to `laravel-go` in your `go.mod`:
 
 ```toml
-[dependencies]
-laravel-rust = { version = "0.1", features = ["database-postgres", "redis"] }
+require github.com/deonthomasgy/laravel-go v0.1.0
 ```
 
 Then select the `redis` driver in your `.env` file:
@@ -129,17 +129,24 @@ The driver uses your default [Redis connection](redis.md#configuration), or the 
 
 To read or write session data in a handler, take a `Session` argument. `Session` is included in the [prelude](prelude.md):
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+    "fmt"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-pub async fn show(session: Session) -> String {
-    let theme: Option<String> = session.get("theme");
+func Show(request *httpx.Request) *httpx.Response {
+    session := request.Session()
+    theme, ok := session.Get("theme").(string)
+    if !ok {
+        theme = "light"
+    }
 
-    format!("You're using the {} theme", theme.as_deref().unwrap_or("light"))
+    return httpx.Text(fmt.Sprintf("You're using the %s theme", theme))
 }
 ```
 
-Route middleware may take a `Session` argument as well. Taking `Session` on a route that doesn't run `StartSession`, such as an `api` route, fails the request with a server error. If your handler already takes a `Request` argument, or runs on a route that might not have a session, call `request.session()` instead, which returns a `laravel::Result<&Session>`.
+Route middleware may take a `Session` argument as well. Taking `Session` on a route that doesn't run `StartSession`, such as an `api` route, fails the request with a server error. If your handler already takes a `Request` argument, or runs on a route that might not have a session, call `request.session()` instead, which returns a `(*session.Session, error)`.
 
 > [!NOTE]
 > Laravel saves the session after your handler returns and before it sends the response body. If you return a [streamed response](responses.md#streamed-responses), make any session changes in the handler before returning the stream.
@@ -147,56 +154,62 @@ Route middleware may take a `Session` argument as well. Taking `Session` on a ro
 <a name="retrieving-data"></a>
 ### Retrieving data
 
-The `get` method retrieves an item from the session and deserializes it into the type you ask for. It returns `None` if the key is missing or if the stored value doesn't match the requested type. You may use "dot" notation to read nested values:
+The `get` method retrieves an item from the session and deserializes it into the type you ask for. It returns `nil` if the key is missing or if the stored value doesn't match the requested type. You may use "dot" notation to read nested values:
 
-```rust
-let theme: Option<String> = session.get("settings.theme");
+```go
+theme := session.Get("settings.theme")
 
-let locale: String = session.get("settings.locale").unwrap_or_else(|| "en".to_owned());
+locale := session.GetWithDefault("settings.locale", "en").(string)
 ```
 
 To check whether an item is present and not `null`, use `has`. To check whether a key exists even if its value is `null`, use `exists`:
 
-```rust
-if session.has("settings") {
+```go
+if session.Has("settings") {
     // ...
 }
 
-if session.exists("settings") {
+if session.Exists("settings") {
     // ...
 }
 ```
 
 To retrieve an item and remove it from the session in one step, use `pull`. To retrieve every item in the session as a JSON map, use `all`:
 
-```rust
-let coupon: Option<String> = session.pull("coupon");
+```go
+coupon := session.Pull("coupon")
 
-let data = session.all();
+data := session.All()
 ```
 
 <a name="storing-data"></a>
 ### Storing data
 
-To store an item in the session, call `put` with a key and any value that implements `Serialize`:
+To store an item in the session, call `put` with a key and any value that implements `json.Marshaler`:
 
-```rust
-session.put("theme", "dark");
+```go
+session.Put("theme", "dark")
 ```
 
-You may also use "dot" notation to store nested values. Laravel creates the nested JSON object automatically, so you may later read it back into a struct (or a `serde_json::Value`) with `session.get("settings")`:
+You may also use "dot" notation to store nested values. Laravel creates the nested JSON object automatically, so you may later read it back into a struct (or a `any`) with `session.get("settings")`:
 
-```rust
-#[derive(Deserialize)]
-pub struct Settings {
-    pub theme: String,
-    pub locale: String,
+```go
+type Settings struct {
+	Theme  string `json:"theme"`
+	Locale string `json:"locale"`
 }
 
-session.put("settings.theme", "dark");
-session.put("settings.locale", "fr");
+func Example() error {
+	if err := session.Put("settings.theme", "dark"); err != nil {
+		return err
+	}
+	if err := session.Put("settings.locale", "fr"); err != nil {
+		return err
+	}
 
-let settings: Option<Settings> = session.get("settings");
+	var settings Settings
+	return session.GetTo("settings", &settings)
+}
 ```
 
 <a name="flash-data"></a>
@@ -204,35 +217,37 @@ let settings: Option<Settings> = session.get("settings");
 
 Sometimes you only want to store an item in the session for the next request, such as a confirmation banner after a form submission. The `flash` method stores a value for the current request and the next request, after which Laravel deletes it:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-pub async fn store(session: Session) -> laravel::Result<Redirect> {
+func Store(request *httpx.Request) *httpx.Response {
     // Create the post...
+    session := request.Session()
+    session.Flash("status", "Post published!")
 
-    session.flash("status", "Post published!");
-
-    Ok(Redirect::to("/posts"))
+    return httpx.Redirect("/posts")
 }
 ```
 
 On the next request, read the flashed value with `session.get("status")`. You may also flash data directly on a redirect with [`with`](responses.md#redirecting-with-flashed-session-data):
 
-```rust
-Ok(Redirect::to("/posts").with("status", "Post published!"))
+```go
+return httpx.Redirect("/posts").With("status", "Post published!")
 ```
 
 If you need to keep flash data around for an additional request, call `reflash` to keep all flashed items, or `keep` to preserve only specific keys:
 
-```rust
-session.reflash();
-session.keep(["status", "error"]);
+```go
+session.Reflash()
+session.Keep([]string{"status", "error"})
 ```
 
 To flash an item for the current request only, use `now`:
 
-```rust
-session.now("status", "Post published!");
+```go
+session.Now("status", "Post published!")
 ```
 
 <a name="deleting-data"></a>
@@ -240,10 +255,10 @@ session.now("status", "Post published!");
 
 To remove a single item from the session, call `forget`. To clear all data from the session at once, call `flush`. Calling `flush` preserves the session's [CSRF token](csrf.md), so forms the user already has open can still be submitted:
 
-```rust
-session.forget("coupon");
+```go
+session.Forget("coupon")
 
-session.flush();
+session.Flush()
 ```
 
 <a name="regenerating-the-session-id"></a>
@@ -251,14 +266,14 @@ session.flush();
 
 Regenerating the session ID prevents attackers from exploiting a session fixation attack by planting a known session ID in a user's browser before they log in. Laravel's [authentication](authentication.md) regenerates the session ID automatically when a user logs in, but if you build a custom login flow, call `regenerate`. Your existing session data is preserved under the new ID:
 
-```rust
-session.regenerate()?;
+```go
+err := session.Regenerate()
 ```
 
 When a user logs out, call `invalidate` to clear all session data and generate a new session ID in one step. If you're using Laravel's built-in authentication, [`auth.logout()`](authentication.md#logging-out) already calls `invalidate` for you:
 
-```rust
-session.invalidate()?;
+```go
+err := session.Invalidate()
 ```
 
 Both `regenerate` and `invalidate` also generate a new CSRF token. With a server-side driver such as `database` or `redis`, the old session ID stops working immediately. Because the `cookie` driver stores no state on the server, a copy of an old session cookie remains valid until it expires, so use a server-side driver when logging out must revoke the session everywhere.
@@ -268,57 +283,54 @@ Both `regenerate` and `invalidate` also generate a new CSRF token. With a server
 
 If you need to store sessions in a backend that Laravel's built-in drivers don't cover, such as Memcached, implement the `SessionStore` trait:
 
-```rust
-use std::time::Duration;
+```go
+import (
+    "context"
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/session"
+)
 
-use laravel::session::{Identity, SessionStore, Write};
-
-pub struct MemcachedStore {
+type MemcachedStore struct {
     // Your Memcached client...
 }
 
-impl SessionStore for MemcachedStore {
-    async fn read(&self, id: &str, lifetime: Duration) -> laravel::Result<Option<String>> {
-        // Return the payload stored under the ID...
-        todo!()
-    }
+func (s *MemcachedStore) Read(ctx context.Context, id string, lifetime time.Duration) (string, error) {
+    // Return the payload stored under the ID...
+    return "", nil
+}
 
-    async fn write(
-        &self,
-        id: &str,
-        payload: String,
-        lifetime: Duration,
-        identity: &Identity,
-        write: Write,
-    ) -> laravel::Result<()> {
-        // Store the payload under the ID, and expire it after the lifetime...
-        todo!()
-    }
+func (s *MemcachedStore) Write(ctx context.Context, id string, payload string, lifetime time.Duration, identity session.Identity, mode session.WriteMode) error {
+    // Store the payload under the ID, and expire it after the lifetime...
+    return nil
+}
 
-    async fn destroy(&self, id: &str) -> laravel::Result<()> {
-        // Delete the payload stored under the ID...
-        todo!()
-    }
+func (s *MemcachedStore) Destroy(ctx context.Context, id string) error {
+    // Delete the payload stored under the ID...
+    return nil
 }
 ```
 
 Laravel serializes and encrypts the session for you, so your store saves each payload and returns it unchanged:
 
-- `read` returns the payload stored under the ID, or `None` when no session exists or when the session has been idle longer than `lifetime`.
-- `write` stores the payload. When `write` is `Write::Existing`, update the record only if the session still exists so a session destroyed by a logout while the request ran stays destroyed. `identity` holds the user's ID, IP address, and user agent for stores that record them.
+- `read` returns the payload stored under the ID, or `nil` when no session exists or when the session has been idle longer than `lifetime`.
+- `write` stores the payload. When `write` is `session.WriteExisting`, update the record only if the session still exists so a session destroyed by a logout while the request ran stays destroyed. `identity` holds the user's ID, IP address, and user agent for stores that record them.
 - `destroy` deletes a session, such as after its ID is regenerated or invalidated.
 
-Two additional methods are optional. Implement `collect_garbage` to delete expired sessions when your backend doesn't expire keys automatically, and implement `destroy_others` to delete a user's other sessions when they change their password if your store can look up sessions by user ID.
+Two additional methods are optional. Implement `CollectGarbage` to delete expired sessions when your backend doesn't expire keys automatically, and implement `DestroyOthers` to delete a user's other sessions when they change their password if your store can look up sessions by user ID.
 
-Once you've implemented the store, register it as a driver in `src/app.rs` and select it with `SESSION_DRIVER=memcached`:
+Once you've implemented the store, register it as a driver in `app.go` and select it with `SESSION_DRIVER=memcached`:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/session"
+)
 
-Application::configure()
-    .with_services(|app| {
-        app.sessions().extend("memcached", |_app| async { Ok(MemcachedStore {}) });
+app := foundation.New(func(app *foundation.Application) {
+    app.Sessions().Extend("memcached", func(app *foundation.Application) (session.Store, error) {
+        return &MemcachedStore{}, nil
     })
+})
 ```
 
 The factory receives the [container](container.md), so it may resolve services such as a client registered as a singleton. A package may register a custom driver by calling `app.sessions().extend(...)` inside its [service provider's](packages.md#service-providers) `register` method.
@@ -326,19 +338,23 @@ The factory receives the [container](container.md), so it may resolve services s
 <a name="testing"></a>
 ## Testing
 
-Tests use the `memory` session driver by default. To seed a request with session data, call `with_session`. To assert what the request left in the session (including flash data), use `assert_session_has` and `assert_session_missing`:
+Tests use the `memory` session driver by default. To seed a request with session data, call `WithSession`. To assert what the request left in the session (including flash data), use `AssertSessionHas` and `AssertSessionMissing`:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import (
+    "testing"
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+)
 
-#[laravel::test]
-async fn placing_an_order_uses_the_coupon(app: Application) {
-    app.post("/orders")
-        .with_session(json!({ "coupon": "WELCOME10" }))
-        .await
-        .assert_session_has("status", "Order placed!")
-        .assert_session_missing("coupon");
+func TestPlacingAnOrderUsesTheCoupon(t *testing.T) {
+    app := testing.New(t)
+
+    app.Post("/orders").
+        WithSession(map[string]any{"coupon": "WELCOME10"}).
+        AssertStatus(200).
+        AssertSessionHas("status", "Order placed!").
+        AssertSessionMissing("coupon")
 }
 ```
 
-To verify only that a key exists in the session without asserting its exact value, use `assert_session_present`. To learn more about inspecting session values with custom assertions or carrying a session across multiple requests, check out the testing guide's section on [cookies and sessions](testing.md#cookies-and-sessions).
+To verify only that a key exists in the session without asserting its exact value, use `AssertSessionPresent`. To learn more about inspecting session values with custom assertions or carrying a session across multiple requests, check out the testing guide's section on [cookies and sessions](testing.md#cookies-and-sessions).

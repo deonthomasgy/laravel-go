@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Social Login
 
@@ -23,7 +23,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Letting users sign in with an existing Google, GitHub, or Microsoft account removes the friction of creating yet another password. You may also [add other providers](#adding-providers), such as GitLab, Discord, or your company's own OAuth server. The `laravel::auth::social` module handles the OAuth redirect, state verification, and profile lookup, returning the user's provider ID, name, and email address so your application can store whatever it needs and sign the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have).
+Letting users sign in with an existing Google, GitHub, or Microsoft account removes the friction of creating yet another password. You may also [add other providers](#adding-providers), such as GitLab, Discord, or your company's own OAuth server. The `github.com/deonthomasgy/laravel-go/framework/auth/social` module handles the OAuth redirect, state verification, and profile lookup, returning the user's provider ID, name, and email address so your application can store whatever it needs and sign the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have).
 
 Because social login stores OAuth state in the [session](session.md), register its routes in the `web` middleware group.
 
@@ -88,48 +88,48 @@ Under **Token configuration**, add the `xms_edov` optional claim to the ID token
 
 Your `users` table needs `provider` and `provider_id` columns to store each user's linked social account, and a nullable `password` column for users who sign up without a password. This migration updates the default `users` table:
 
-```rust
-// database/migrations/2026_11_06_120000_add_social_login_to_users_table.rs
-use laravel::db::AnyTransaction;
+```go
+// database/migrations/2026_11_06_120000_add_social_login_to_users_table.go
+package migrations
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.schema()
-        .alter("users", |table| {
-            table.string("password").nullable().change();
-            table.string("provider").nullable();
-            table.string("provider_id").nullable();
+import (
+	"context"
+	"github.com/deonthomasgy/laravel-go/framework/db"
+)
 
-            table.unique(["provider", "provider_id"]);
-        })
-        .await
+func MigrateAddSocialLoginToUsersTable(ctx context.Context, tx db.Transaction) error {
+	return tx.Schema().Alter("users", func(table *db.Table) {
+		table.String("password").Nullable().Change()
+		table.String("provider").Nullable()
+		table.String("provider_id").Nullable()
+
+		table.Unique([]string{"provider", "provider_id"})
+	})
 }
 ```
 
-Then add the fields to your `User` model, and make its password an `Option`. A `Provider` field stores the provider's name, such as `google` or `github`:
+Then add the fields to your `User` model, and make its password an `*T`. A `Provider` field stores the provider's name, such as `google` or `github`:
 
-```rust
-// src/models/user.rs
-use laravel::auth::social::Provider;
-use laravel::auth::{Authenticatable, RememberToken};
-use laravel::hash::PasswordHash;
-use laravel::model::model;
-use laravel::time::Timestamp;
+```go
+// models/user.go
+package models
 
-#[model]
-#[derive(Authenticatable)]
-pub struct User {
-    pub id: i64,
-    pub name: String,
-    pub email: String,
-    pub email_verified_at: Option<Timestamp>,
-    #[serde(skip)]
-    pub password: Option<PasswordHash>,
-    #[serde(skip)]
-    pub remember_token: Option<RememberToken>,
-    pub provider: Option<Provider>,
-    pub provider_id: Option<String>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
+import (
+	"time"
+	"github.com/deonthomasgy/laravel-go/framework/auth/social"
+)
+
+type User struct {
+	ID              int64            `db:"id"`
+	Name            string           `db:"name"`
+	Email           string           `db:"email"`
+	EmailVerifiedAt *time.Time       `db:"email_verified_at"`
+	Password        *string          `db:"password" json:"-"`
+	RememberToken   *string          `db:"remember_token" json:"-"`
+	Provider        *social.Provider `db:"provider"`
+	ProviderID      *string          `db:"provider_id"`
+	CreatedAt       time.Time        `db:"created_at"`
+	UpdatedAt       time.Time        `db:"updated_at"`
 }
 ```
 
@@ -141,37 +141,43 @@ Your login form keeps working for users who have a password. A user who signed u
 <a name="routing"></a>
 ### Routing
 
-To log users in with a provider, you need two routes: one that sends the user to the provider, and one that receives them when they come back. A `{provider}` parameter lets one pair of routes serve every provider. Add them to `src/routes/web.rs` in a [`RedirectIfAuthenticated`](authentication.md#pages-for-guests-only) group, with your other guest-only pages:
+To log users in with a provider, you need two routes: one that sends the user to the provider, and one that receives them when they come back. A `{provider}` parameter lets one pair of routes serve every provider. Add them to `routes/web.go` in a [`RedirectIfAuthenticated`](authentication.md#pages-for-guests-only) group, with your other guest-only pages:
 
-```rust
-use laravel::auth::RedirectIfAuthenticated;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/routing"
+	"github.com/deonthomasgy/laravel-go/framework/auth/middleware"
+	"github.com/deonthomasgy/laravel-go/app/http/handlers/social"
+)
 
-use crate::http::handlers::social;
-
-pub fn routes(route: &mut Router) {
-    route.middleware(RedirectIfAuthenticated).group(|route| {
-        route.get("/auth/{provider}/redirect", social::redirect);
-        route.get("/auth/{provider}/callback", social::callback);
-    });
+func RegisterRoutes(route routing.Router) {
+	route.Use(middleware.RedirectIfAuthenticated).Route(func(route routing.Router) {
+		route.Get("/auth/{provider}/redirect", social.Redirect)
+		route.Get("/auth/{provider}/callback", social.Callback)
+	})
 }
 ```
 
-The redirect handler passes the provider to `social::redirect`, which sends the user to the provider's login page:
+The redirect handler passes the provider to `social.Redirect`, which sends the user to the provider's login page:
 
-```rust
-// src/http/handlers/social.rs
-use laravel::auth::social::{self, Provider};
-use laravel::prelude::*;
+```go
+// app/http/handlers/social/social.go
+package social
 
-pub async fn redirect(Params(provider): Params<Provider>) -> laravel::Result<Redirect> {
-    social::redirect(provider)
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/auth/social"
+)
+
+func Redirect(request *httpx.Request) *httpx.Response {
+	provider := social.Provider(request.Param("provider"))
+	return social.ProviderRedirect(request.Context(), provider)
 }
 ```
 
-`social::redirect` accepts `google`, `github`, `microsoft`, and the names of the [providers you add](#adding-providers). Any other name in the URL returns a `404`. A provider whose client ID and secret are not configured also returns `404` and logs a warning naming the missing environment variables.
+`social.Redirect` accepts `google`, `github`, `microsoft`, and the names of the [providers you add](#adding-providers). Any other name in the URL returns a `404`. A provider whose client ID and secret are not configured also returns `404` and logs a warning naming the missing environment variables.
 
-Link to the redirect route from your login page. Inertia's `<Link>` works as well as a plain `<a>` tag. For a `<Link>` visit, `social::redirect` tells Inertia to leave your application with a full page load, since a background request can't follow the redirect to the provider:
+Link to the redirect route from your login page. Inertia's `<Link>` works as well as a plain `<a>` tag. For a `<Link>` visit, `social.Redirect` tells Inertia to leave your application with a full page load, since a background request can't follow the redirect to the provider:
 
 ```tsx
 import { Link } from "@inertiajs/react";
@@ -183,71 +189,87 @@ import { Link } from "@inertiajs/react";
 <a name="logging-the-user-in"></a>
 ### Logging the user in
 
-When the user approves your application, the provider redirects them back to your callback route. `social::user` verifies that the callback state matches the current session's login attempt and fetches the user's profile from the provider. This callback handler creates the account on first login and signs the user in:
+When the user approves your application, the provider redirects them back to your callback route. `social.User` verifies that the callback state matches the current session's login attempt and fetches the user's profile from the provider. This callback handler creates the account on first login and signs the user in:
 
-```rust
-use laravel::auth::Auth;
-use laravel::auth::social::{self, Provider};
-use laravel::model::{create, update};
-use laravel::prelude::*;
+```go
+package social
 
-use crate::http::handlers::{dashboard, login};
-use crate::models::User;
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/auth"
+	"github.com/deonthomasgy/laravel-go/framework/auth/social"
+	"github.com/deonthomasgy/laravel-go/framework/db"
+	"github.com/deonthomasgy/laravel-go/app/models"
+	"time"
+)
 
-pub async fn callback(
-    Params(provider): Params<Provider>,
-    auth: Auth<User>,
-) -> laravel::Result<Redirect> {
-    let profile = social::user(provider).await?;
+func Callback(request *httpx.Request) *httpx.Response {
+	provider := social.Provider(request.Param("provider"))
 
-    let Some(user) = find_or_create_user(&profile).await? else {
-        return Ok(
-            redirect!(login::show)
-                .with("status", "We couldn't confirm your email address."),
-        );
-    };
+	profile, err := social.User(request.Context(), provider)
+	if err != nil {
+		return httpx.Redirect("/login").With("status", "Social login failed.")
+	}
 
-    auth.login(&user).remember(true).await?;
+	user, err := findOrCreateUser(request, profile)
+	if err != nil || user == nil {
+		return httpx.Redirect("/login").With("status", "We couldn't confirm your email address.")
+	}
 
-    Ok(Redirect::intended(dashboard::show, ()))
+	auth.Guard(request).Login(user, true)
+
+	return httpx.RedirectIntended("/dashboard")
 }
 
-async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<User>> {
-    let linked = User::first_where(
-        User::provider.eq(&profile.provider) & User::provider_id.eq(&profile.id),
-    )
-    .await?;
+func findOrCreateUser(request *httpx.Request, profile *social.UserProfile) (*models.User, error) {
+	var user models.User
+	err := db.Table("users").
+		Where("provider", profile.Provider).
+		Where("provider_id", profile.ID).
+		First(&user)
 
-    if linked.is_some() {
-        return Ok(linked);
-    }
+	if err == nil {
+		return &user, nil
+	}
 
-    let Some(email) = profile.verified_email() else {
-        return Ok(None);
-    };
+	email := profile.Email
+	if email == "" {
+		return nil, nil
+	}
 
-    if let Some(mut user) = User::first_where(User::email.eq(email)).await? {
-        if user.email_verified_at.is_none() {
-            update!(user { password: None, email_verified_at: laravel::now() }).await?;
-        }
+	err = db.Table("users").Where("email", email).First(&user)
+	if err == nil {
+		now := time.Now()
+		updates := map[string]any{}
+		if user.EmailVerifiedAt == nil {
+			updates["email_verified_at"] = now
+			updates["password"] = nil
+		}
+		if user.Provider == nil {
+			updates["provider"] = profile.Provider
+			updates["provider_id"] = profile.ID
+		}
+		if len(updates) > 0 {
+			db.Table("users").Where("id", user.ID).Update(updates)
+		}
+		return &user, nil
+	}
 
-        if user.provider.is_none() {
-            update!(user { provider: &profile.provider, provider_id: &profile.id }).await?;
-        }
+	name := profile.Name
+	if name == "" {
+		name = email
+	}
 
-        return Ok(Some(user));
-    }
+	newUser := models.User{
+		Name:            name,
+		Email:           email,
+		EmailVerifiedAt: &[]time.Time{time.Now()}[0],
+		Provider:        &profile.Provider,
+		ProviderID:      &profile.ID,
+	}
 
-    let user = create!(User {
-        name: profile.name.as_deref().unwrap_or(email),
-        email,
-        email_verified_at: laravel::now(),
-        provider: &profile.provider,
-        provider_id: &profile.id,
-    })
-    .await?;
-
-    Ok(Some(user))
+	err = db.Table("users").Create(&newUser)
+	return &newUser, err
 }
 ```
 
@@ -262,43 +284,44 @@ Someone who signed up with a password may later click **Continue with Google**. 
 
 Before linking an account whose email address was never verified, the handler clears the account's password. Without that step, an attacker could register with someone else's email and a chosen password, wait for the real owner to sign in with Google, and then sign in using that password. Clearing the password also invalidates all existing sessions and remember cookies. Because the provider has verified ownership of the email address, the handler marks it verified; if the user later wants a password, they can set one via [password reset](passwords.md).
 
-Only link accounts by an email address that `verified_email` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
+Only link accounts by an email address that `EmailVerified: true` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
 
 When you need the email for display or contact purposes rather than account linking, read `profile.email`. It provides the address even when unverified, and `verified` indicates whether the provider confirmed ownership.
 
 <a name="when-the-user-cancels"></a>
 ### When the user cancels
 
-When a user declines on the provider's consent screen, `social::user` returns `social::Error::Denied`, which responds with `403` if propagated with `?`. To redirect the user back to the login page instead, match on the result in your callback handler:
+When a user declines on the provider's consent screen, `social.User` returns `social.ErrDenied`, which responds with `403` if propagated by returning the error. To redirect the user back to the login page instead, match on the result in your callback handler:
 
-```rust
-let profile = match social::user(provider).await {
-    Ok(profile) => profile,
-    Err(social::Error::Denied) => return Ok(redirect!(login::show)),
-    Err(error) => return Err(error.into()),
-};
+```go
+profile, err := social.User(request.Context(), provider)
+if err != nil {
+	if err == social.ErrDenied {
+		return httpx.Redirect("/login")
+	}
+	return httpx.JSONError(err.Error(), 500)
+}
 ```
 
-Propagate the remaining errors with `?`. `Error::InvalidState` returns a `403` when the callback state does not match a login started in this session, such as reopening an old callback URL. `Error::Provider` returns a `502` when the provider returns an error or an untrusted response, and Laravel logs the details automatically.
+Propagate the remaining errors by returning the error. `social.ErrInvalidState` returns a `403` when the callback state does not match a login started in this session, such as reopening an old callback URL. `social.ErrProvider` returns a `502` when the provider returns an error or an untrusted response, and Laravel logs the details automatically.
 
 <a name="access-scopes-and-optional-parameters"></a>
 ### Access scopes and optional parameters
 
-Each provider asks for the user's profile and email address by default. To ask for more, such as access to the user's GitHub repositories, start with `social::provider` and add scopes before redirecting. The scopes add to the defaults:
+Each provider asks for the user's profile and email address by default. To ask for more, such as access to the user's GitHub repositories, start with `social.Provider` and add scopes before redirecting. The scopes add to the defaults:
 
-```rust
-use laravel::auth::social::{self, Provider};
-use laravel::prelude::*;
-
-pub async fn connect_github() -> laravel::Result<Redirect> {
-    social::provider(Provider::GITHUB).scopes(["repo"]).redirect()
+```go
+func ConnectGitHub(request *httpx.Request) *httpx.Response {
+	return social.Provider(social.GITHUB).
+		Scopes([]string{"repo"}).
+		Redirect(request.Context())
 }
 ```
 
 Some providers accept other parameters on the redirect. For example, `prompt=select_account` makes Google and Microsoft show their account chooser, even when the user is logged in to only one account:
 
-```rust
-social::provider(Provider::GOOGLE).with([("prompt", "select_account")]).redirect()
+```go
+social.Provider(social.GOOGLE).With(map[string]string{"prompt": "select_account"}).Redirect(request.Context())
 ```
 
 Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters itself, and `with` panics if you pass one of them. Use `scopes` to ask for scopes.
@@ -306,57 +329,57 @@ Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters i
 <a name="retrieving-user-details"></a>
 ## Retrieving user details
 
-`social::user` returns a `social::User` containing the profile fields returned by the provider:
+`social.User` returns a `social.UserProfile` containing the profile fields returned by the provider:
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `provider` | `Provider` | The provider the user signed in with |
-| `id` | `String` | The user's stable provider ID |
-| `name` | `Option<String>` | The user's full name |
-| `nickname` | `Option<String>` | The user's username, such as their GitHub username (`None` for Google and Microsoft) |
-| `email` | `Option<Email>` | The email address (`email.address`) and whether the provider verified it (`email.verified`) |
-| `avatar` | `Option<String>` | The user's avatar URL (`None` for Microsoft) |
+| `id` | `string` | The user's stable provider ID |
+| `name` | `*string` | The user's full name |
+| `nickname` | `*string` | The user's username, such as their GitHub username (`nil` for Google and Microsoft) |
+| `email` | `*social.Email` | The email address (`email.address`) and whether the provider verified it (`email.verified`) |
+| `avatar` | `*string` | The user's avatar URL (`nil` for Microsoft) |
 | `token` | `Token` | The OAuth access token for calling the provider's API on the user's behalf |
-| `raw` | `serde_json::Value` | Raw claims or profile payload returned by the provider |
+| `raw` | `map[string]any` | Raw claims or profile payload returned by the provider |
 
-`Token` holds the OAuth credentials: `access` (`String`), `refresh` (`Option<String>`), `expires_at` (`Option<Timestamp>`), and `scopes` (`Vec<String>`). If you need to call the provider's API later, store the `Token` in an [encrypted column](encryption.md#encrypted-lists-and-structs):
+`Token` holds the OAuth credentials: `access` (`string`), `refresh` (`*string`), `ExpiresAt` (`*time.Time`), and `scopes` (`[]string`). If you need to call the provider's API later, store the `Token` in an [encrypted column](encryption.md#encrypted-lists-and-structs):
 
-```rust
-// src/models/user.rs
-use laravel::auth::social::Token;
-use laravel::crypt::Encrypted;
-use laravel::model::model;
+```go
+// models/user.go
+package models
 
-#[model]
-pub struct User {
-    pub id: i64,
-    // ...
-    #[serde(skip)]
-    pub github_token: Option<Encrypted<Token>>,
+import "github.com/deonthomasgy/laravel-go/framework/crypt"
+
+type User struct {
+	ID int64 `db:"id"`
+	// ...
+	GitHubToken *crypt.EncryptedString `db:"github_token" json:"-"`
 }
 ```
 
 Save `profile.token` during your callback, then read `token.access` whenever you need to call the provider's API:
 
-```rust
-use laravel::http::client;
-use laravel::model::update;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
 // Store the encrypted token in your callback...
-update!(user { github_token: profile.token }).await?;
+db.Table("users").Where("id", user.ID).Update(map[string]any{
+	"github_token": profile.Token,
+})
 
 // Later, read the decrypted token to call the provider's API...
-if let Some(token) = &user.github_token {
-    let repos = client::get("https://api.github.com/user/repos")
-        .token(&token.access)
-        .await?;
+if user.GitHubToken != nil {
+	token := user.GitHubToken.Decrypt()
+	repos, err := client.Get("https://api.github.com/user/repos").
+		WithToken(token).
+		Send(request.Context())
 }
 ```
 
 For anything else the provider sends, read `raw` in your callback. For Google and Microsoft, `raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API, which includes the user's company:
 
-```rust
-let company = profile.raw["company"].as_str();
+```go
+company, _ := profile.Raw["company"].(string)
 ```
 
 <a name="restricting-logins-to-your-organization"></a>
@@ -364,10 +387,12 @@ let company = profile.raw["company"].as_str();
 
 To let only your own organization's Microsoft accounts log in, set [`MICROSOFT_TENANT`](#microsoft) to your tenant ID. Microsoft then refuses everyone else.
 
-Google needs a check in your callback handler, right after `social::user` returns the profile. Google Workspace accounts carry their domain in the `hd` claim, which personal accounts don't have:
+Google needs a check in your callback handler, right after `social.User` returns the profile. Google Workspace accounts carry their domain in the `hd` claim, which personal accounts don't have:
 
-```rust
-laravel::abort_if(profile.provider == Provider::GOOGLE && profile.raw["hd"] != "example.com", 403)?;
+```go
+if profile.Provider == social.GOOGLE && profile.Raw["hd"] != "example.com" {
+	return httpx.JSONError("Forbidden", 403)
+}
 ```
 
 You may also pass `("hd", "example.com")` to [`with`](#access-scopes-and-optional-parameters), so Google's account chooser offers only your organization's accounts. Keep the check anyway, since anyone can remove the parameter from the URL.
@@ -375,69 +400,76 @@ You may also pass `("hd", "example.com")` to [`with`](#access-scopes-and-optiona
 <a name="adding-providers"></a>
 ## Adding providers
 
-If your users sign in through a service Laravel doesn't include out of the box, such as GitLab, Okta, or Keycloak, you may register your own OAuth 2.0 provider under any name you choose. Once registered, `social::redirect`, `social::user`, and `social::fake` accept that name alongside `google`, so the routes, callback handler, and tests on this page work without changes. Register `/auth/gitlab/callback` as the provider's callback URL, as you would for Google.
+If your users sign in through a service Laravel doesn't include out of the box, such as GitLab, Okta, or Keycloak, you may register your own OAuth 2.0 provider under any name you choose. Once registered, `social.Redirect`, `social.User`, and `social.Fake` accept that name alongside `google`, so the routes, callback handler, and tests on this page work without changes. Register `/auth/gitlab/callback` as the provider's callback URL, as you would for Google.
 
 Laravel handles OAuth state, PKCE, session verification, and token exchange for custom providers automatically.
 
-To add a provider, implement the `social::Driver` trait. Your driver supplies the provider's authorization URL, token URL, and default scopes, and its `user` method loads the user's profile from the issued tokens. For example, this GitLab driver reads its server's address from a field so it works with both `gitlab.com` and a self-hosted GitLab instance:
+To add a provider, implement the `social.Driver` trait. Your driver supplies the provider's authorization URL, token URL, and default scopes, and its `user` method loads the user's profile from the issued tokens. For example, this GitLab driver reads its server's address from a field so it works with both `gitlab.com` and a self-hosted GitLab instance:
 
-```rust
-// src/social.rs
-use laravel::auth::social::{self, Driver, Profile, Tokens};
+```go
+// social/gitlab.go
+package social
 
-pub struct GitLab {
-    pub url: String,
+import (
+	"context"
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/auth/social"
+)
+
+type GitLab struct {
+	URL string
 }
 
-impl Driver for GitLab {
-    fn authorize_url(&self) -> String {
-        format!("{}/oauth/authorize", self.url)
-    }
+func (d *GitLab) AuthorizeURL() string {
+	return fmt.Sprintf("%s/oauth/authorize", d.URL)
+}
 
-    fn token_url(&self) -> String {
-        format!("{}/oauth/token", self.url)
-    }
+func (d *GitLab) TokenURL() string {
+	return fmt.Sprintf("%s/oauth/token", d.URL)
+}
 
-    fn scopes(&self) -> &[&str] {
-        &["openid", "profile", "email"]
-    }
+func (d *GitLab) Scopes() []string {
+	return []string{"openid", "profile", "email"}
+}
 
-    async fn user(&self, tokens: &Tokens<'_>) -> Result<Profile, social::Error> {
-        tokens.user_info(format!("{}/oauth/userinfo", self.url)).await
-    }
+func (d *GitLab) User(ctx context.Context, tokens *social.Tokens) (*social.UserProfile, error) {
+	return tokens.UserInfo(ctx, fmt.Sprintf("%s/oauth/userinfo", d.URL))
 }
 ```
 
-`tokens.user_info` fetches the profile from an OpenID Connect user info endpoint, which GitLab, Okta, Keycloak, and Auth0 all provide. It maps `sub` to `id`, `preferred_username` to `nickname`, `picture` to `avatar`, and `name`, `email`, and `email_verified` to the fields of the same name, while keeping every claim in `raw` so you may read extras such as GitLab's `groups`. Include the `openid` scope in `scopes` so the provider returns these standard claims.
+`tokens.UserInfo` fetches the profile from an OpenID Connect user info endpoint, which GitLab, Okta, Keycloak, and Auth0 all provide. It maps `sub` to `id`, `preferred_username` to `nickname`, `picture` to `avatar`, and `name`, `email`, and `EmailVerified` to the fields of the same name, while keeping every claim in `raw` so you may read extras such as GitLab's `groups`. Include the `openid` scope in `scopes` so the provider returns these standard claims.
 
 Give the server's address a [configuration section](configuration.md#your-own-config-sections) of its own, next to your other services, so each environment may set it in `.env`:
 
-```rust
-// src/config/services.rs
-use laravel::config::Section;
+```go
+// config/services.go
+package config
 
-#[derive(Debug, Clone, Section)]
-pub struct GitLabConfig {
-    #[env("GITLAB_URL", default = "https://gitlab.com")]
-    pub url: String,
+type GitLabConfig struct {
+	URL string `env:"GITLAB_URL" default:"https://gitlab.com"`
 }
 ```
 
-Then register the driver under its name in `src/app.rs`. The closure you pass to `social().extend` receives your application's configuration, so it may read the section:
+Then register the driver under its name in `app.go`. The closure you pass to `social().extend` receives your application's configuration, so it may read the section:
 
-```rust
-// src/app.rs
-use crate::config::services::GitLabConfig;
-use crate::social::GitLab;
+```go
+// app.go
+package app
 
-pub fn configure() -> ApplicationBuilder {
-    Application::configure()
-        .with_services(|app| {
-            app.social().extend("gitlab", |config| GitLab {
-                url: config.section::<GitLabConfig>().url.clone(),
-            });
-        })
-        // ...
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/app/social"
+	"github.com/deonthomasgy/laravel-go/app/config"
+)
+
+func Configure() *foundation.ApplicationBuilder {
+	return foundation.New(func(app *foundation.Application) {
+		social.Extend("gitlab", func() social.Driver {
+			var cfg config.GitLabConfig
+			app.Config().Scan(&cfg)
+			return &social.GitLab{URL: cfg.URL}
+		})
+	})
 }
 ```
 
@@ -454,115 +486,119 @@ Until both credentials are set, the provider's routes return `404` and log a war
 Registering a provider under `google`, `github`, or `microsoft` replaces Laravel's built-in driver. If you are shipping a provider in a [package](packages.md), call `app.social().extend(..)` from your service provider's `register` method instead. Application registrations run after packages, so an application may always override a package's provider by registering its own under the same name.
 
 > [!WARNING]
-> `verified_email` trusts the provider's `email_verified` claim. On a provider that someone else administers, such as a customer's Okta organization, that administrator decides which addresses count as verified. [Link existing accounts](#linking-existing-accounts) by email address only through providers whose administrators you trust.
+> `EmailVerified: true` trusts the provider's `EmailVerified` claim. On a provider that someone else administers, such as a customer's Okta organization, that administrator decides which addresses count as verified. [Link existing accounts](#linking-existing-accounts) by email address only through providers whose administrators you trust.
 
 <a name="reading-profiles-from-the-providers-api"></a>
 ### Reading profiles from the provider's API
 
-Some providers return their own JSON format instead of OpenID Connect's standard claims. For example, Discord stores the handle in `username` and reports email verification in `verified`. For a provider like Discord, fetch the user's profile with the [HTTP client](http-client.md) inside `user` and map the fields onto a `social::Profile`:
+Some providers return their own JSON format instead of OpenID Connect's standard claims. For example, Discord stores the handle in `username` and reports email verification in `verified`. For a provider like Discord, fetch the user's profile with the [HTTP client](http-client.md) inside `user` and map the fields onto a `social.UserProfile`:
 
-```rust
-// src/social.rs
-use laravel::auth::social::{self, Driver, Email, Profile, Tokens};
-use laravel::http::client;
-use serde_json::Value;
+```go
+// social/discord.go
+package social
 
-pub struct Discord;
+import (
+	"context"
+	"encoding/json"
+	"github.com/deonthomasgy/laravel-go/framework/auth/social"
+	"github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-impl Driver for Discord {
-    fn authorize_url(&self) -> String {
-        "https://discord.com/oauth2/authorize".to_owned()
-    }
+type Discord struct{}
 
-    fn token_url(&self) -> String {
-        "https://discord.com/api/oauth2/token".to_owned()
-    }
+func (d *Discord) AuthorizeURL() string { return "https://discord.com/oauth2/authorize" }
+func (d *Discord) TokenURL() string     { return "https://discord.com/api/oauth2/token" }
+func (d *Discord) Scopes() []string     { return []string{"identify", "email"} }
 
-    fn scopes(&self) -> &[&str] {
-        &["identify", "email"]
-    }
+func (d *Discord) User(ctx context.Context, tokens *social.Tokens) (*social.UserProfile, error) {
+	resp, err := client.Get("https://discord.com/api/users/@me").
+		WithToken(tokens.AccessToken).
+		Send(ctx)
+	if err != nil { return nil, err }
 
-    async fn user(&self, tokens: &Tokens<'_>) -> Result<Profile, social::Error> {
-        let user: Value = client::get("https://discord.com/api/users/@me")
-            .token(tokens.access_token())
-            .ensure_successful()
-            .await
-            .and_then(|response| response.json())
-            .map_err(|error| social::Error::Provider(error.to_string()))?;
+	var raw map[string]any
+	json.NewDecoder(resp.Body).Decode(&raw)
 
-        Ok(Profile {
-            id: user["id"].as_str().unwrap_or_default().to_owned(),
-            name: user["global_name"].as_str().map(str::to_owned),
-            nickname: user["username"].as_str().map(str::to_owned),
-            email: user["email"].as_str().map(|address| Email {
-                address: address.to_owned(),
-                verified: user["verified"] == true,
-            }),
-            avatar: None,
-            raw: user,
-        })
-    }
+	profile := &social.UserProfile{
+		ID:    raw["id"].(string),
+		Raw:   raw,
+	}
+
+	if name, ok := raw["global_name"].(string); ok {
+		profile.Name = name
+	}
+	if nickname, ok := raw["username"].(string); ok {
+		profile.Nickname = nickname
+	}
+	if email, ok := raw["email"].(string); ok {
+		profile.Email = email
+		profile.EmailVerified = raw["verified"] == true
+	}
+
+	return profile, nil
 }
 ```
 
-Laravel attaches the provider name and access token to your `Profile` to build the `social::User` returned by `social::user`. If `user` returns an error or an empty `id`, Laravel fails the login with a `502` response and reports the error. Only set `verified: true` when the provider explicitly reports that it verified the email address, since [account linking](#linking-existing-accounts) relies on it.
+Laravel attaches the provider name and access token to your `Profile` to build the `social.UserProfile` returned by `social.User`. If `user` returns an error or an empty `id`, Laravel fails the login with a `502` response and reports the error. Only set `verified: true` when the provider explicitly reports that it verified the email address, since [account linking](#linking-existing-accounts) relies on it.
 
-If a provider returns an OpenID Connect ID token alongside the access token, as Google does, you may decode its claims with `tokens.id_token()` instead of calling an API. Laravel verifies that the ID token was issued to your client ID, and your `user` method should verify its `iss` (issuer) claim.
+If a provider returns an OpenID Connect ID token alongside the access token, as Google does, you may decode its claims with `tokens.IDToken` instead of calling an API. Laravel verifies that the ID token was issued to your client ID, and your `user` method should verify its `iss` (issuer) claim.
 
 <a name="testing"></a>
 ## Testing
 
-Your tests shouldn't log in to Google. `social::fake()` replaces every provider for as long as you hold the handle it returns. While it does, `social::redirect` sends the user to a fake URL, and `social::user` returns the user you give it, without asking the provider or checking the session.
+Your tests shouldn't log in to Google. `social.Fake()` replaces every provider for as long as you hold the handle it returns. While it does, `social.Redirect` sends the user to a fake URL, and `social.User` returns the user you give it, without asking the provider or checking the session.
 
-Build that user with `social::User::fake`, which takes the provider's ID for the user:
+Build that user with `social.UserProfile{}`, which takes the provider's ID for the user:
 
-```rust
-use laravel::auth::social::{self, Provider};
-use laravel::testing::prelude::*;
+```go
+import (
+	"testing"
+	"github.com/deonthomasgy/laravel-go/framework/auth/social"
+	"github.com/deonthomasgy/laravel-go/framework/testing"
+)
 
-#[laravel::test]
-async fn people_can_sign_up_with_google(app: Application) {
-    let social = social::fake().with(
-        Provider::GOOGLE,
-        social::User::fake("google-123")
-            .name("Taylor Otwell")
-            .verified_email("taylor@laravel.com"),
-    );
+func TestPeopleCanSignUpWithGoogle(t *testing.T) {
+	app := testing.NewApp(t)
 
-    app.get("/auth/google/redirect").await.assert_redirect();
+	socialFake := social.Fake().With(social.GOOGLE, &social.UserProfile{
+		ID:            "google-123",
+		Name:          "Taylor Otwell",
+		Email:         "taylor@laravel.com",
+		EmailVerified: true,
+	})
 
-    social.assert_redirected(Provider::GOOGLE);
+	app.Get("/auth/google/redirect").AssertRedirect(t)
+	socialFake.AssertRedirected(t, social.GOOGLE)
 
-    let response = app.get("/auth/google/callback").await;
+	resp := app.Get("/auth/google/callback")
+	resp.AssertRedirectTo(t, "/dashboard")
 
-    response.assert_redirect_to("/dashboard");
+	app.Get("/dashboard").WithCookies(resp.Cookies()).AssertStatus(t, 200)
 
-    app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
-
-    app.assert_database_has(
-        "users",
-        json!({ "email": "taylor@laravel.com", "provider_id": "google-123" }),
-    ).await;
+	app.AssertDatabaseHas(t, "users", map[string]any{
+		"email":       "taylor@laravel.com",
+		"provider_id": "google-123",
+	})
 }
 ```
 
 A fake user's `raw` is `null`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), finds no claims and refuses the user. Give the fake user the claims the provider would send with `raw`:
 
-```rust
-let _social = social::fake().with(
-    Provider::GOOGLE,
-    social::User::fake("google-123")
-        .verified_email("taylor@example.com")
-        .raw(json!({ "hd": "example.com" })),
-);
+```go
+social.Fake().With(social.GOOGLE, &social.UserProfile{
+	ID:            "google-123",
+	Email:         "taylor@example.com",
+	EmailVerified: true,
+	Raw:           map[string]any{"hd": "example.com"},
+})
 ```
 
-To test a user who arrives with an unverified email address, use `unverified_email` instead of `verified_email`. To test a user who cancels, use `denied`. This test expects the callback from [When the user cancels](#when-the-user-cancels), which sends them back to the login page:
+To test a user who arrives with an unverified email address, use `EmailVerified: false` instead of `EmailVerified: true`. To test a user who cancels, use `denied`. This test expects the callback from [When the user cancels](#when-the-user-cancels), which sends them back to the login page:
 
-```rust
-let _social = social::fake().denied(Provider::MICROSOFT);
+```go
+social.Fake().Denied(social.MICROSOFT)
 
-app.get("/auth/microsoft/callback").await.assert_redirect_to("/login");
+app.Get("/auth/microsoft/callback").AssertRedirectTo(t, "/login")
 ```
 
-`social::fake()` also accepts the names of any [providers you add](#adding-providers), such as `.with("gitlab", social::User::fake("1234"))`.
+`social.Fake()` also accepts the names of any [providers you add](#adding-providers), such as `.With("gitlab", &social.UserProfile{ID: "1234"})`.

@@ -1,4 +1,4 @@
-> **Laravel Go status:** The core behavior described here is available in the current release. Reference examples are preserved exactly from the Laravel documentation as requested.
+> **Laravel Go status:** The core behavior described here is available in the current release. All examples use Go APIs for the Laravel Go project.
 
 # Responses
 
@@ -40,99 +40,114 @@ Whether a handler returns plain text, JSON, a rendered view, a redirect, a file 
 
 The most basic response is a string, which Laravel sends as plain text:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-pub fn routes(route: &mut Router) {
-    route.get("/", async || "Hello World");
-}
-```
-
-When building an API or returning structured data, wrap any `Serialize` value in `Json`. Laravel serializes the value and sets the `Content-Type` header to `application/json`:
-
-```rust
-use laravel::prelude::*;
-
-#[derive(Serialize)]
-pub struct Health {
-    pub status: &'static str,
-    pub version: &'static str,
-}
-
-pub async fn health() -> Json<Health> {
-    Json(Health {
-        status: "ok",
-        version: "1.0.0",
+func RegisterRoutes(router *routing.Router) {
+    router.Get("/", func(r *httpx.Request) *httpx.Response {
+        return httpx.Text("Hello World")
     })
 }
 ```
 
-For quick, ad-hoc JSON payloads where defining a struct feels like overkill, you may use `serde_json::json!` instead:
+When building an API or returning structured data, wrap any `json.Marshaler` value in `Json`. Laravel serializes the value and sets the `Content-Type` header to `application/json`:
 
-```rust
-use laravel::prelude::*;
-use serde_json::{Value, json};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn status() -> Json<Value> {
-    Json(json!({
-        "status": "ok",
+type Health struct {
+    Status  string `json:"status"`
+    Version string `json:"version"`
+}
+
+func HealthHandler(r *httpx.Request) *httpx.Response {
+    return httpx.JSON(Health{
+        Status:  "ok",
+        Version: "1.0.0",
+    })
+}
+```
+
+For quick, ad-hoc JSON payloads where defining a struct feels like overkill, you may use `map[string]any` instead:
+
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
+
+func StatusHandler(r *httpx.Request) *httpx.Response {
+    return httpx.JSON(map[string]any{
+        "status":  "ok",
         "version": "1.0.0",
-    }))
+    })
 }
 ```
 
-Since [models](models.md) implement `Serialize`, you may also return a model or a list of models wrapped in `Json`:
+Since [models](models.md) implement `json.Marshaler`, you may also return a model or a list of models wrapped in `Json`:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-use crate::models::User;
+func Index(r *httpx.Request) *httpx.Response {
+    users, err := models.User().All(r.Context())
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-pub async fn index() -> laravel::Result<Json<Vec<User>>> {
-    let users = User::all().await?;
-
-    Ok(Json(users))
+    return httpx.JSON(users)
 }
 ```
 
-Any field marked `#[serde(skip)]` is left out of the JSON output. Your application's `User` model skips its `password` and `remember_token` fields this way, so they aren't exposed in JSON responses.
+Any field marked ``json:"-"`` is left out of the JSON output. Your application's `User` model skips its `password` and `RememberToken` fields this way, so they aren't exposed in JSON responses.
 
 <a name="html"></a>
 ### HTML
 
 When you want to render an HTML page on the server, return a [view](views.md):
 
-```rust
-use laravel::prelude::*;
-use laravel::view::View;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+)
 
-pub async fn about() -> View {
-    view("about", data! { company => "Laravel" })
+func About(r *httpx.Request) *httpx.Response {
+    return view.Render("about", map[string]any{
+        "company": "Laravel",
+    })
 }
 ```
 
-Sometimes you already have HTML that you trust, such as a terms of service page that your build step generates from Markdown. Wrap it in `Html::raw` to send it as HTML without escaping it:
+Sometimes you already have HTML that you trust, such as a terms of service page that your build step generates from Markdown. Wrap it in `httpx.HTML` to send it as HTML without escaping it:
 
-```rust
-use laravel::view::Html;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn terms() -> Html {
-    Html::raw(include_str!("../../../resources/terms.html"))
+func Terms(r *httpx.Request) *httpx.Response {
+    return httpx.HTML(termsHTML) // termsHTML embedded or read via fs.ReadFile
 }
 ```
 
 <a name="inertia"></a>
 ### Inertia
 
-If you'd like to build your frontend in React, Vue, or Svelte without building and maintaining a separate API, you may return an [Inertia](inertia.md) response instead of a server-rendered view. Pass the name of your frontend page component and its props to `inertia::render`:
+If you'd like to build your frontend in React, Vue, or Svelte without building and maintaining a separate API, you may return an [Inertia](inertia.md) response instead of a server-rendered view. Pass the name of your frontend page component and its props to `inertia.Render`:
 
-```rust
-use laravel::inertia::{self, Page, props};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/inertia"
+)
 
-use crate::models::Post;
-
-pub async fn show(post: Post) -> Page {
-    inertia::render("Posts/Show", props! { post })
+func Show(r *httpx.Request, post models.Post) *httpx.Response {
+    return inertia.Render("Posts/Show", map[string]any{
+        "post": post,
+    })
 }
 ```
 
@@ -145,50 +160,57 @@ When building a JSON API, you'll usually respond with `201 Created` after creati
 
 In this `posts` handler module, `NewPost` is the post's [fill struct](models.md#fill-structs), `store` creates the post for the logged-in user, and `destroy` deletes the post that the route names:
 
-```rust
-use laravel::http::{Created, NoContent};
-use laravel::model::create;
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-use crate::models::{Post, User};
-
-#[laravel::input(fills = Post)]
-#[validate(authenticated)]
-pub struct NewPost {
-    #[validate(required, max_length(255))]
-    pub title: String,
-    #[validate(required)]
-    pub body: String,
+type NewPost struct {
+    Title string `validate:"required,max=255"`
+    Body  string `validate:"required"`
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<NewPost>,
-) -> laravel::Result<Created<Post>> {
-    let post = create!(Post { user: &user, ..input }).await?;
+func Store(r *httpx.Request) *httpx.Response {
+    user := auth.User(r)
+    input, err := httpx.Validate[NewPost](r)
+    if err != nil {
+        return httpx.JSONError(err, 422)
+    }
 
-    Ok(Created(post))
+    post, err := models.Post().Create(r.Context(), map[string]any{
+        "user_id": user.ID,
+        "title":   input.Title,
+        "body":    input.Body,
+    })
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
+
+    return httpx.JSON(post, 201)
 }
 
-pub async fn destroy(post: Post) -> laravel::Result<NoContent> {
-    post.delete().await?;
+func Destroy(r *httpx.Request, post models.Post) *httpx.Response {
+    if err := post.Delete(r.Context()); err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-    Ok(NoContent)
+    return httpx.NoContent()
 }
 ```
 
-If you'd also like to tell the client where the new resource lives, attach a `Location` header with its URL. Calling `with_header` on `Created` turns it into a `Response`, so the handler returns `laravel::Result<Response>`:
+If you'd also like to tell the client where the new resource lives, attach a `Location` header with its URL. Calling `WithHeader` on `Created` turns it into a `Response`, so the handler returns `*httpx.Response`:
 
-```rust
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<NewPost>,
-) -> laravel::Result<Response> {
-    let post = create!(Post { user: &user, ..input }).await?;
+```go
+func Store(r *httpx.Request) *httpx.Response {
+    user := auth.User(r)
+    input, _ := httpx.Validate[NewPost](r)
 
-    let location = route!(posts::show, &post)?;
+    post, _ := models.Post().Create(r.Context(), input)
+    location := routing.Route("posts.show", post.ID)
 
-    Ok(Created(post).with_header("location", location))
+    return httpx.JSON(post, 201).WithHeader("Location", location)
 }
 ```
 
@@ -197,72 +219,74 @@ pub async fn store(
 
 Sometimes a handler needs to respond with a status code other than `200 OK`, such as `202 Accepted` after queuing a background export. To set a status code, return it in a tuple with your response body:
 
-```rust
-use laravel::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn export() -> (StatusCode, &'static str) {
+func Export(r *httpx.Request) *httpx.Response {
     // Queue the export...
 
-    (StatusCode::ACCEPTED, "Your export is being prepared.")
+    return httpx.Text("Your export is being prepared.").WithStatus(202)
 }
 ```
 
-You may also change the status code of any response with `with_status`, passing either a `StatusCode` or a numeric status code. On `View` and `Page`, `with_status` keeps the concrete type:
+You may also change the status code of any response with `WithStatus`, passing either a `StatusCode` or a numeric status code. On `View` and `Page`, `WithStatus` keeps the concrete type:
 
-```rust
-pub async fn readiness() -> Response {
-    "Database unavailable".with_status(StatusCode::SERVICE_UNAVAILABLE)
+```go
+func Readiness(r *httpx.Request) *httpx.Response {
+    return httpx.Text("Database unavailable").WithStatus(503)
 }
 ```
 
-To attach a header to any response, call `with_header`, or call `with_headers` to attach several headers at once. A header you attach replaces any existing header of the same name, including defaults such as a view's `Content-Type`:
+To attach a header to any response, call `WithHeader`, or call `WithHeaders` to attach several headers at once. A header you attach replaces any existing header of the same name, including defaults such as a view's `Content-Type`:
 
-```rust
-use laravel::prelude::*;
-use laravel::view::View;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/view"
+)
 
-pub async fn feed() -> View {
-    view("feed", data! {}).with_header("content-type", "application/rss+xml")
+func Feed(r *httpx.Request) *httpx.Response {
+    return view.Render("feed", nil).WithHeader("Content-Type", "application/rss+xml")
 }
 
-pub async fn show() -> View {
-    view("reports.show", data! {}).with_headers([
-        ("cache-control", "no-store"),
-        ("x-frame-options", "DENY"),
-    ])
+func Show(r *httpx.Request) *httpx.Response {
+    return view.Render("reports.show", nil).WithHeaders(map[string]string{
+        "Cache-Control": "no-store",
+        "X-Frame-Options": "DENY",
+    })
 }
 ```
 
-When different branches of a handler return different kinds of responses, Go requires the handler to return a single type. Return `Response` and call `.into_response()` on each branch. If the handler also uses `?`, return `laravel::Result<Response>` and wrap each branch in `Ok(..)`:
+When different branches of a handler return different kinds of responses, Go requires the handler to return a single type. Return `Response` and call `` on each branch. If the handler also uses `?`, return `*httpx.Response` and wrap each branch in `Ok(..)`:
 
-```rust
-use laravel::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn show(request: Request) -> Response {
-    let report = json!({ "title": "Q3 Sales", "total": 1_200 });
+func Show(r *httpx.Request) *httpx.Response {
+    report := map[string]any{"title": "Q3 Sales", "total": 1200}
 
-    if request.wants_json() {
-        return Json(report).into_response();
+    if r.WantsJSON() {
+        return httpx.JSON(report)
     }
 
-    view("reports.show", data! { report }).into_response()
+    return view.Render("reports.show", map[string]any{"report": report})
 }
 ```
 
 <a name="cookies"></a>
 ### Cookies
 
-Sometimes a handler needs to store a small value in the user's browser, such as their preferred color theme. You may attach a cookie to any outgoing response with `with_cookie`, and expire a cookie early with `without_cookie`:
+Sometimes a handler needs to store a small value in the user's browser, such as their preferred color theme. You may attach a cookie to any outgoing response with `WithCookie`, and expire a cookie early with `WithoutCookie`:
 
-```rust
-use laravel::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn update_theme() -> Redirect {
-    Redirect::back().with_cookie(("theme", "dark"))
+func UpdateTheme(r *httpx.Request) *httpx.Response {
+    return httpx.RedirectBack().WithCookie("theme", "dark")
 }
 
-pub async fn forget_theme() -> Redirect {
-    Redirect::back().without_cookie("theme")
+func ForgetTheme(r *httpx.Request) *httpx.Response {
+    return httpx.RedirectBack().WithoutCookie("theme")
 }
 ```
 
@@ -271,19 +295,19 @@ To learn more about cookie lifetimes, attributes, and how Laravel encrypts cooki
 <a name="redirects"></a>
 ## Redirects
 
-After saving a form or completing an action, you'll usually send the user to another page rather than render one directly. To redirect to a path or a full URL, such as a payment provider's checkout page, return `Redirect::to`. To send the user back to the page they came from, return `Redirect::back()`:
+After saving a form or completing an action, you'll usually send the user to another page rather than render one directly. To redirect to a path or a full URL, such as a payment provider's checkout page, return `httpx.Redirect`. To send the user back to the page they came from, return `httpx.RedirectBack()`:
 
-```rust
-use laravel::prelude::*;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn dashboard() -> Redirect {
-    Redirect::to("/home/dashboard")
+func Dashboard(r *httpx.Request) *httpx.Response {
+    return httpx.Redirect("/home/dashboard")
 }
 
-pub async fn update() -> Redirect {
+func Update(r *httpx.Request) *httpx.Response {
     // Save the user's settings...
 
-    Redirect::back()
+    return httpx.RedirectBack()
 }
 ```
 
@@ -294,63 +318,54 @@ You don't need to redirect back yourself when a submitted form is invalid. [Vali
 
 To redirect to one of your application's routes, pass [its handler](routing.md#routes-are-identified-by-their-handlers) to `redirect!` (available in the [prelude](prelude.md)). Route parameters work as they do in [`route!`](urls.md#route-parameters): pass the handler alone when the route has no parameters, pass positional parameters such as a model, or pass named `key = value` pairs. This handler creates a post from the [`NewPost`](#created-and-no-content) form and redirects to the new post's page:
 
-```rust
-use laravel::model::create;
-use laravel::prelude::*;
+```go
+func Store(r *httpx.Request) *httpx.Response {
+    user := auth.User(r)
+    input, _ := httpx.Validate[NewPost](r)
 
-use crate::models::{Post, User};
+    post, _ := models.Post().Create(r.Context(), input)
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<NewPost>,
-) -> laravel::Result<Redirect> {
-    let post = create!(Post { user: &user, ..input }).await?;
-
-    Ok(redirect!(posts::show, &post))
+    return httpx.RedirectToRoute("posts.show", post.ID)
 }
 ```
 
-To attach query parameters to a redirect, such as the active tab or a filter, pass named parameters directly or chain `with_query` with any `Serialize` value (such as key-value pairs or a struct). To scroll the user to a specific section of the destination page, such as the comments section of a post, chain `with_fragment`. For example, this redirects to `/posts/42?tab=comments#reply`:
+To attach query parameters to a redirect, such as the active tab or a filter, pass named parameters directly or chain `WithQuery` with any `json.Marshaler` value (such as key-value pairs or a struct). To scroll the user to a specific section of the destination page, such as the comments section of a post, chain `WithFragment`. For example, this redirects to `/posts/42?tab=comments#reply`:
 
-```rust
-redirect!(posts::show, &post)
-    .with_query([("tab", "comments")])
-    .with_fragment("reply")
+```go
+httpx.RedirectToRoute("posts.show", post.ID).
+    WithQuery(map[string]string{"tab": "comments"}).
+    WithFragment("reply")
 ```
 
-When you need a function rather than a macro, call `Redirect::route(handler, params)` directly.
+When you need a function rather than a macro, call `httpx.RedirectToRoute(name, params)` directly.
 
 <a name="redirecting-with-flashed-session-data"></a>
 ### Redirecting with flashed session data
 
 Redirecting to a new page and [flashing data to the session](session.md#flash-data) often go together, such as showing a banner that confirms a form was saved. To flash a value for the next request, chain `with` onto the redirect:
 
-```rust
-use laravel::prelude::*;
-
-pub async fn update() -> Redirect {
+```go
+func Update(r *httpx.Request) *httpx.Response {
     // Update the user's profile...
 
-    Redirect::back().with("status", "Profile updated!")
+    return httpx.RedirectBack().WithSession("status", "Profile updated!")
 }
 ```
 
 The flashed value is available only for the next request. A view may read it with [`session("status")`](templates.md#session-data). Because `with` stores the value in the session, it only works on routes in the `web` middleware group.
 
-When redirecting from an Inertia handler, use [`inertia::flash`](inertia.md#flash-data) so the destination page receives the message in its `flash` field. An Inertia page can read a value from `Redirect::with` only if you pass it as a prop, for example by [sharing a session key](inertia.md#expired-pages).
+When redirecting from an Inertia handler, use [`inertia.Flash`](inertia.md#flash-data) so the destination page receives the message in its `flash` field. An Inertia page can read a value from `WithSession` only if you pass it as a prop, for example by [sharing a session key](inertia.md#expired-pages).
 
 <a name="redirecting-to-the-intended-page"></a>
 ### Redirecting to the intended page
 
-When a guest visits a page that requires authentication, [`Authenticate`](authentication.md#redirecting-guests) stores that URL in the session and sends them to your login page. After they log in, `Redirect::intended` sends them on to the page they originally requested. If no intended URL was stored in the session, it falls back to the route you pass it:
+When a guest visits a page that requires authentication, [`Authenticate`](authentication.md#redirecting-guests) stores that URL in the session and sends them to your login page. After they log in, `httpx.RedirectIntended` sends them on to the page they originally requested. If no intended URL was stored in the session, it falls back to the route you pass it:
 
-```rust
-use laravel::prelude::*;
-
-pub async fn store() -> Redirect {
+```go
+func Store(r *httpx.Request) *httpx.Response {
     // Log the user in...
 
-    Redirect::intended(dashboard::show, ())
+    return httpx.RedirectIntended("dashboard.show")
 }
 ```
 
@@ -359,9 +374,9 @@ pub async fn store() -> Redirect {
 
 By default, redirects respond with a `302 Found` status code. If you need a different status code, pass a number or a `StatusCode` to `status`, or call `permanent` for a `301 Moved Permanently` redirect:
 
-```rust
-Redirect::to("/login").status(303);
-Redirect::to("/new-home").permanent();
+```go
+httpx.Redirect("/login").WithStatus(303)
+httpx.Redirect("/new-home").Permanent()
 ```
 
 If your application uses Inertia, Laravel [automatically turns `302` redirects into `303`](inertia.md#redirects) after `PUT`, `PATCH`, and `DELETE` requests, so you don't need to set the status yourself.
@@ -374,50 +389,54 @@ Some files shouldn't be publicly accessible, such as invoices and reports that o
 <a name="file-downloads"></a>
 ### File downloads
 
-To prompt the user's browser to download a file, return `File::download` with the file's path. The browser saves the file under its name on disk unless you specify another name with `name`:
+To prompt the user's browser to download a file, return `httpx.Download` with the file's path. The browser saves the file under its name on disk unless you specify another name with `name`:
 
-```rust
-use laravel::http::File;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/httpx"
 
-pub async fn report() -> File {
-    File::download("storage/reports/q3.pdf").name("Q3 Report.pdf")
+func Report(r *httpx.Request) *httpx.Response {
+    return httpx.Download("storage/reports/q3.pdf", "Q3 Report.pdf")
 }
 ```
 
 <a name="file-responses"></a>
 ### File responses
 
-To display a file directly in the browser instead of downloading it, such as an image or a PDF, return `File::new`:
+To display a file directly in the browser instead of downloading it, such as an image or a PDF, return `httpx.File`:
 
-```rust
-use laravel::http::File;
-use laravel::prelude::*;
+```go
+import (
+    "fmt"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-pub async fn invoice(Params(id): Params<u64>) -> File {
-    File::new(format!("storage/invoices/{id}.pdf"))
+func Invoice(r *httpx.Request) *httpx.Response {
+    id := r.Param("id")
+    return httpx.File(fmt.Sprintf("storage/invoices/%s.pdf", id))
 }
 ```
 
-For both `File::download` and `File::new`, Laravel sets the `Content-Type` header from the file's extension and supports conditional and range requests, so browsers can cache the file and resume interrupted downloads. If the file doesn't exist on disk, Laravel responds with a `404`. Relative paths resolve against your application's [base path](configuration.md#the-base-path) rather than the process's working directory.
+For both `httpx.Download` and `httpx.File`, Laravel sets the `Content-Type` header from the file's extension and supports conditional and range requests, so browsers can cache the file and resume interrupted downloads. If the file doesn't exist on disk, Laravel responds with a `404`. Relative paths resolve against your application's [base path](configuration.md#the-base-path) rather than the process's working directory.
 
 > [!WARNING]
 > Never build a `File` path directly from untrusted user input, such as a raw filename from the request. A path containing `..` or a leading `/` could allow a user to read arbitrary files on disk. Use a typed ID, look up the path from your database, or serve files through a [filesystem disk](filesystem.md) instead.
 
-If a file is stored without an extension, specify its content type explicitly with `content_type`:
+If a file is stored without an extension, specify its content type explicitly with `WithHeader("Content-Type", "application/json")`:
 
-```rust
-pub async fn avatar(Params(id): Params<u64>) -> File {
-    File::new(format!("storage/avatars/{id}")).content_type("image/png")
+```go
+func Avatar(r *httpx.Request) *httpx.Response {
+    id := r.Param("id")
+    return httpx.File(fmt.Sprintf("storage/avatars/%s", id)).
+        WithHeader("Content-Type", "image/png")
 }
 ```
 
-If you generated a temporary file on disk solely for this response, such as a one-off export, call `delete_after_send` so Laravel removes the file once it's sent:
+If you generated a temporary file on disk solely for this response, such as a one-off export, call `DeleteAfterSend` so Laravel removes the file once it's sent:
 
-```rust
-pub async fn export() -> File {
-    File::download("storage/exports/tmp-users.csv")
-        .name("users.csv")
-        .delete_after_send()
+```go
+func Export(r *httpx.Request) *httpx.Response {
+    return httpx.Download("storage/exports/tmp-users.csv", "users.csv").
+        DeleteAfterSend()
 }
 ```
 
@@ -429,86 +448,98 @@ pub async fn export() -> File {
 
 Sometimes you want to offer generated content as a download, such as a CSV export, without writing a temporary file to disk first. Return a `Download` with the filename and contents, and Laravel sets the content type from the filename:
 
-```rust
-use laravel::http::Download;
+```go
+import (
+    "fmt"
+    "strings"
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-use crate::models::User;
-
-pub async fn export() -> laravel::Result<Download> {
-    let users = User::all().await?;
-
-    let mut csv = String::from("name,email\n");
-
-    for user in users {
-        csv.push_str(&format!("{},{}\n", user.name, user.email));
+func Export(r *httpx.Request) *httpx.Response {
+    users, err := models.User().All(r.Context())
+    if err != nil {
+        return httpx.JSONError(err, 500)
     }
 
-    Ok(Download::new("users.csv", csv))
+    var sb strings.Builder
+    sb.WriteString("name,email\n")
+
+    for _, user := range users {
+        sb.WriteString(fmt.Sprintf("%s,%s\n", user.Name, user.Email))
+    }
+
+    return httpx.DownloadRaw("users.csv", sb.String())
 }
 ```
 
-For a large export, holding the entire file in memory isn't practical. Instead, pass a [stream](#streamed-responses) of chunks to `Download::try_stream` when producing chunks can fail, such as reading rows with a model's `cursor`. Laravel sends each chunk as it's produced:
+For a large export, holding the entire file in memory isn't practical. Instead, pass a [stream](#streamed-responses) of chunks to `httpx.StreamDownload` when producing chunks can fail, such as reading rows with a model's `cursor`. Laravel sends each chunk as it's produced:
 
-```rust
-use laravel::http::Download;
-use laravel::stream::StreamExt;
+```go
+import (
+    "fmt"
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-use crate::models::User;
+func Export(r *httpx.Request) *httpx.Response {
+    cursor := models.User().Query().Cursor(r.Context())
 
-pub async fn export() -> Download {
-    let rows = User::query()
-        .cursor()
-        .map(|row| row.map(|user| format!("{},{}\n", user.name, user.email)));
-
-    Download::try_stream("users.csv", rows)
+    return httpx.StreamDownload("users.csv", func(w io.Writer) error {
+        for cursor.Next() {
+            user := cursor.Current()
+            fmt.Fprintf(w, "%s,%s\n", user.Name, user.Email)
+        }
+        return nil
+    })
 }
 ```
 
-If your stream of chunks can't fail, use `Download::stream` instead.
+If your stream of chunks can't fail, use `httpx.StreamDownload` instead.
 
 <a name="streamed-responses"></a>
 ## Streamed responses
 
 Some responses take a while to produce, such as an AI model's reply that arrives token by token or the live output of a deployment. Instead of waiting until the entire response is ready, a streamed response sends each chunk to the client as soon as it's available.
 
-To stream chunks from an async closure, return `Streamed::channel`. The closure starts running once your handler returns, and sends chunks with `sender.send`:
+To stream chunks from an asynchronous closure, return `httpx.Stream`. The closure starts running once your handler returns, and sends chunks with `sender.send`:
 
-```rust
-use laravel::http::Streamed;
+```go
+import (
+    "io"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-pub async fn deploy() -> Streamed {
-    Streamed::channel(async |sender| {
-        for step in ["Building", "Migrating", "Done"] {
+func Deploy(r *httpx.Request) *httpx.Response {
+    return httpx.Stream(func(w io.Writer) error {
+        for _, step := range []string{"Building", "Migrating", "Done"} {
             // Run the step...
 
-            sender.send(format!("{step}\n")).await?;
+            fmt.Fprintf(w, "%s\n", step)
         }
-
-        Ok(())
+        return nil
     })
 }
 ```
 
 `sender.send` fails once the client disconnects, so `?` stops the closure cleanly. If the closure returns any other error, Laravel [reports](errors.md#reporting-errors) it and closes the response abruptly, so the client can tell the stream was cut short.
 
-Streamed responses use `text/plain` by default. To send another content type, chain `content_type` onto the response:
+Streamed responses use `text/plain` by default. To send another content type, chain `WithHeader("Content-Type", "application/json")` onto the response:
 
-```rust
-pub async fn answer() -> Streamed {
-    Streamed::channel(async |sender| {
-        sender.send("# Summary\n\n").await?;
-        sender.send("Here is the streamed Markdown reply.").await?;
-
-        Ok(())
-    })
-    .content_type("text/markdown")
+```go
+func Answer(r *httpx.Request) *httpx.Response {
+    return httpx.Stream(func(w io.Writer) error {
+        io.WriteString(w, "# Summary\n\n")
+        io.WriteString(w, "Here is the streamed Markdown reply.")
+        return nil
+    }).WithHeader("Content-Type", "text/markdown")
 }
 ```
 
 > [!NOTE]
 > Laravel saves the session after your handler returns and before it sends the response body. Make any [session](session.md) changes in the handler before returning the streamed response, not inside the producer closure.
 
-If you already have an infallible `Stream` of bytes or strings (or build one with `stream!`), pass it directly to `Streamed::new`. The `laravel::stream` module re-exports the stream utilities you'll need, including `StreamExt` for methods like `map` and `filter` and the `stream!` and `try_stream!` macros for building async streams with `yield`.
+If you already have an infallible `Stream` of bytes or strings (or build one with `stream!`), pass it directly to `httpx.Stream`. The `framework/httpx` module re-exports the stream utilities you'll need, including `StreamExt` for methods like `map` and `filter` and the `stream!` and `httpx.Stream` macros for building asynchronous streams with `yield`.
 
 On the frontend, you may consume a streamed response with the `useStream` hook from `@laravel/stream-react` or `@laravel/stream-vue`. Install the package for your frontend:
 
@@ -516,7 +547,7 @@ On the frontend, you may consume a streamed response with the `useStream` hook f
 npm install @laravel/stream-react
 ```
 
-`useStream` sends a `POST` request, so register the route with `route.post` in `src/routes/web.rs`, such as `route.post("/deploy", deploys::deploy)`. The hook reads the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets. Once you invoke `send`, the hook automatically appends each incoming chunk to `data`:
+`useStream` sends a `POST` request, so register the route with `route.post` in `routes/web.go`, such as `router.Post("/deploy", deploys.Deploy)`. The hook reads the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets. Once you invoke `send`, the hook automatically appends each incoming chunk to `data`:
 
 ```tsx
 import { useStream } from "@laravel/stream-react";
@@ -541,27 +572,28 @@ export default function Deploy() {
 
 When you need to return a large list as JSON, such as every user in your database, loading the entire list into memory at once can be slow and expensive. Instead, return a `JsonStream`, which serializes and sends each item as it arrives.
 
-Use `JsonStream::try_new` with a stream that can fail, such as a model query's `cursor`, which reads one row at a time from the database. By default, `JsonStream` sends the items as a JSON array:
+Use `httpx.JSONStream` with a stream that can fail, such as a model query's `cursor`, which reads one row at a time from the database. By default, `JsonStream` sends the items as a JSON array:
 
-```rust
-use laravel::http::JsonStream;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-use crate::models::User;
-
-pub async fn users() -> JsonStream {
-    JsonStream::try_new(User::query().cursor()) // [{"id":1,...},...]
+func Users(r *httpx.Request) *httpx.Response {
+    return httpx.JSONStream(models.User().Query().Cursor(r.Context()))
 }
 ```
 
 If you'd rather wrap the array in a JSON object under a top-level key, chain `key` onto the stream:
 
-```rust
-pub async fn users() -> JsonStream {
-    JsonStream::try_new(User::query().cursor()).key("users") // {"users":[{"id":1,...},...]}
+```go
+func Users(r *httpx.Request) *httpx.Response {
+    return httpx.JSONStream(models.User().Query().Cursor(r.Context())).WithKey("users")
 }
 ```
 
-If the query fails part way, Laravel [reports](errors.md#reporting-errors) the error and ends the response abruptly, so the client sees incomplete JSON rather than a list that looks finished. If your stream can't fail, use `JsonStream::new` instead. To build a fallible stream yourself instead of using a query cursor, use `try_stream!` from `laravel::stream`, which lets you use `?` inside the stream body and `yield` each item as it becomes ready.
+If the query fails part way, Laravel [reports](errors.md#reporting-errors) the error and ends the response abruptly, so the client sees incomplete JSON rather than a list that looks finished. If your stream can't fail, use `httpx.JSONStream` instead. To build a fallible stream yourself instead of using a query cursor, use `httpx.Stream` from `framework/httpx`, which lets you use `?` inside the stream body and `yield` each item as it becomes ready.
 
 On the frontend, the `useJsonStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` reads the streamed response and parses the JSON once the stream finishes:
 
@@ -593,35 +625,33 @@ export default function Users() {
 <a name="event-streams"></a>
 ### Event streams
 
-When you want to push updates to a page as things happen on the server, such as live job progress or new tasks added to a list, return an `EventStream` to send server-sent events (`text/event-stream`). Pass an async closure to `EventStream::channel`, call `sender.send(...)` for each event, and use `?` for errors. Each value you send may be text, `Json`, `Html`, or a view, and Laravel sends it as an `update` event by default:
+When you want to push updates to a page as things happen on the server, such as live job progress or new tasks added to a list, return an `EventStream` to send server-sent events (`text/event-stream`). Pass an asynchronous closure to `httpx.EventStream`, call `sender.send(...)` for each event, and use `?` for errors. Each value you send may be text, `Json`, `Html`, or a view, and Laravel sends it as an `update` event by default:
 
-```rust
-use laravel::http::sse::EventStream;
-use laravel::prelude::*;
-use laravel::task;
-use serde_json::json;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/app/models"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+)
 
-use crate::models::Export;
+func Progress(r *httpx.Request, export models.Export) *httpx.Response {
+    return httpx.EventStream(func(s *httpx.SSEWriter) error {
+        for {
+            s.Send(map[string]any{"percent": export.Percent})
 
-pub async fn progress(mut export: Export) -> EventStream {
-    EventStream::channel(async move |sender| {
-        loop {
-            sender.send(Json(json!({ "percent": export.percent }))).await?;
-
-            if export.percent >= 100 {
-                break;
+            if export.Percent >= 100 {
+                break
             }
 
-            task::sleep(1.seconds()).await;
+            time.Sleep(1 * time.Second)
 
-            let Some(updated) = Export::find(export.id).await? else {
-                break;
-            };
-
-            export = updated;
+            updated, err := models.Export().Find(r.Context(), export.ID)
+            if err != nil || updated == nil {
+                break
+            }
+            export = *updated
         }
-
-        Ok(())
+        return nil
     })
 }
 ```
@@ -630,13 +660,11 @@ pub async fn progress(mut export: Export) -> EventStream {
 
 If you'd like to give an event a custom name that the browser can listen for separately, wrap its data in an `Event`:
 
-```rust
-use laravel::http::sse::Event;
-
-sender.send(Event::new("export-progress", Json(json!({ "percent": export.percent })))).await?;
+```go
+s.SendEvent("export-progress", map[string]any{"percent": export.Percent})
 ```
 
-If you already have an infallible `Stream`, such as a [Redis subscription](redis.md#pubsub) transformed with `StreamExt::map`, pass it directly to `EventStream::new`.
+If you already have an infallible `Stream`, such as a [Redis subscription](redis.md#pubsub) transformed with `(Go loop)`, pass it directly to `httpx.EventStream`.
 
 On the frontend, the `useEventStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` listens for `update` events and updates `message` as each one arrives:
 
@@ -666,12 +694,12 @@ source.addEventListener("update", (event) => {
 });
 ```
 
-You may customize the final event with `end_with`, or omit it with `without_end_event`:
+You may customize the final event with `EndWith`, or omit it with `WithoutEndEvent`:
 
-```rust
-EventStream::new(events).end_with(Event::new("done", "complete"));
+```go
+httpx.EventStream(provider).EndWith("done", "complete")
 
-EventStream::new(events).without_end_event();
+httpx.EventStream(provider).WithoutEndEvent()
 ```
 
 While no events arrive, Laravel sends a comment every 15 seconds so proxies don't close the connection.
@@ -681,39 +709,39 @@ While no events arrive, Laravel sends a comment every 15 seconds so proxies don'
 
 If several handlers in your application return the same kind of response, you may wrap it in a type of your own that implements `IntoResponse`. For example, an API that queues background work might define an `Accepted` type that serializes a payload as JSON with a `202 Accepted` status:
 
-```rust
-use laravel::prelude::*;
-
-pub struct Accepted<T>(pub T);
-
-impl<T: Serialize> IntoResponse for Accepted<T> {
-    fn into_response(self) -> Response {
-        (StatusCode::ACCEPTED, Json(self.0)).into_response()
-    }
+```go
+// Handlers return *httpx.Response directly in Laravel Go
+func Accepted(data any) *httpx.Response {
+    return httpx.JSON(data).WithStatus(202)
 }
 ```
 
-Handlers may now return `Accepted(job)` directly, and because `Accepted` implements `IntoResponse`, it also gains `with_header`, `with_headers`, `with_cookie`, and `without_cookie`.
+Handlers may now return `Accepted(job)` directly, and because `Accepted` implements `IntoResponse`, it also gains `WithHeader`, `WithHeaders`, `WithCookie`, and `WithoutCookie`.
 
 <a name="testing"></a>
 ## Testing
 
 To test the responses your routes return, send requests through the test `Application` and chain assertions onto the response. For example, these tests verify that `/feed` returns an RSS content type and that `/dashboard` redirects to `/home/dashboard`:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import (
+    "testing"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+)
 
-#[laravel::test]
-async fn the_feed_is_rss(app: Application) {
-    app.get("/feed")
-        .await
-        .assert_ok()
-        .assert_header("content-type", "application/rss+xml");
+func TestFeedIsRSS(t *testing.T) {
+    app := foundation.TestApp()
+
+    testing.Get(app, "/feed").
+        AssertStatus(200).
+        AssertHeader("Content-Type", "application/rss+xml")
 }
 
-#[laravel::test]
-async fn the_old_dashboard_redirects(app: Application) {
-    app.get("/dashboard").await.assert_redirect_to("/home/dashboard");
+func TestOldDashboardRedirects(t *testing.T) {
+    app := foundation.TestApp()
+
+    testing.Get(app, "/dashboard").AssertRedirect("/home/dashboard")
 }
 ```
 

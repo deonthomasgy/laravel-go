@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Resetting Passwords
 
@@ -22,15 +22,13 @@ Before getting started, configure [authentication](authentication.md) so users c
 <a name="preparing-your-application"></a>
 ## Preparing your application
 
-Laravel sends password reset emails using the [mail](mail.md) system by passing your user to `mail::to(&user)`. To make `User` usable as a recipient, implement `From<&User> for Address` in `src/models/user.rs` (see [Recipients](mail.md#recipients)):
+Laravel sends password reset emails using the [mail](mail.md) system by passing your user to `mail.To(user)`. To make `User` usable as a recipient, implement `From<&User> for Address` in `app/models/user.go` (see [Recipients](mail.md#recipients)):
 
-```rust
-use laravel::mail::Address;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/mail"
 
-impl From<&User> for Address {
-    fn from(user: &User) -> Self {
-        Address::new(&user.email).with_name(&user.name)
-    }
+func NewAddressFromUser(user *User) *mail.Address {
+    return mail.NewAddress(user.Email).WithName(user.Name)
 }
 ```
 
@@ -45,101 +43,105 @@ Reset links start with the request's host. In production, Laravel answers only r
 
 A reset needs four routes: two to show the forgot password form and send the link, and two to show the reset form and save the new password. Add them to your `web` routes, behind `RedirectIfAuthenticated`, which sends a user who is already logged in to their home page instead:
 
-```rust
-use laravel::auth::RedirectIfAuthenticated;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/app/http/controllers/passwords"
+)
 
-route.middleware(RedirectIfAuthenticated).group(|route| {
-    route.get("/forgot-password", passwords::show_forgot_password);
-    route.post("/forgot-password", passwords::send_reset_link);
-    route.get("/reset-password/{token}", passwords::show_reset_password);
-    route.post("/reset-password", passwords::reset_password);
-});
+route.Use(auth.RedirectIfAuthenticated).Group(func(route routing.Router) {
+    route.Get("/forgot-password", passwords.ShowForgotPassword)
+    route.Post("/forgot-password", passwords.SendResetLink)
+    route.Get("/reset-password/{token}", passwords.ShowResetPassword)
+    route.Post("/reset-password", passwords.ResetPassword)
+})
 ```
 
 <a name="sending-reset-links"></a>
 ## Sending reset links
 
-Your forgot password page should show a form with an `email` field. When the user submits it, validate the email and pass it to `send_reset_link`, which emails the user a link to your reset page:
+Your forgot password page should show a form with an `email` field. When the user submits it, validate the email and pass it to `SendResetLink`, which emails the user a link to your reset page:
 
-```rust
-use laravel::auth::Passwords;
-use laravel::inertia::{self, Page, props};
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/inertia"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+)
 
-#[laravel::input]
-#[validate(anyone)]
-pub struct ForgotPassword {
-    #[validate(required, email)]
-    email: String,
+type ForgotPassword struct {
+    Email string `validate:"required,email"`
 }
 
-pub async fn show_forgot_password() -> Page {
-    inertia::render("auth/ForgotPassword", props! {})
+func ShowForgotPassword(req *httpx.Request) *httpx.Response {
+    return inertia.Render("auth/ForgotPassword", map[string]any{})
 }
 
-pub async fn send_reset_link(
-    passwords: Passwords<User>,
-    Valid(form): Valid<ForgotPassword>,
-) -> laravel::Result<Redirect> {
-    passwords.send_reset_link(&form.email).await?;
+func SendResetLink(req *httpx.Request) *httpx.Response {
+    var form ForgotPassword
+    if err := req.Validate(&form); err != nil {
+        return httpx.JSONError(err, 422)
+    }
 
-    Ok(
-        Redirect::back()
-            .with("status", "If that email has an account, we've sent it a reset link."),
-    )
+    passwords := auth.Passwords[User](req.Context())
+    if err := passwords.SendResetLink(form.Email); err != nil {
+        return httpx.JSONError(err, 500)
+    }
+
+    return httpx.Redirect().Back().With("status", "If that email has an account, we've sent it a reset link.")
 }
 ```
 
-When no user matches the email, `send_reset_link` sends nothing and returns the same outcome so the response never reveals whether an account exists. Keep your status message identical in both cases. If the user requests another link within 60 seconds, `send_reset_link` skips sending; otherwise, the new link replaces the previous one.
+When no user matches the email, `SendResetLink` sends nothing and returns the same outcome so the response never reveals whether an account exists. Keep your status message identical in both cases. If the user requests another link within 60 seconds, `SendResetLink` skips sending; otherwise, the new link replaces the previous one.
 
 <a name="resetting-the-password"></a>
 ## Resetting the password
 
-The link in the email opens the handler you [marked](authentication.md#marking-pages) with `#[laravel::auth::page(reset_password)]`. The reset token arrives in the `{token}` route parameter and the email address arrives in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`.
+The link in the email opens the handler you [marked](authentication.md#marking-pages) with `auth.Page("auth/ResetPassword")`. The reset token arrives in the `{token}` route parameter and the email address arrives in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`.
 
 Your reset page should show a form with the email, a new password and its confirmation, and the token in a hidden field. When the user submits it, pass the form's values to `reset`:
 
-```rust
-use laravel::auth::Passwords;
-use laravel::hash::Password;
-use laravel::inertia::{self, Page, props};
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/inertia"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+)
 
-#[laravel::input]
-#[validate(anyone)]
-pub struct ResetPassword {
-    #[validate(required)]
-    token: String,
-    #[validate(required, email)]
-    email: String,
-    #[validate(required, password, confirmed)]
-    password: Password,
+type ResetPassword struct {
+    Token    string `validate:"required"`
+    Email    string `validate:"required,email"`
+    Password string `validate:"required,confirmed"`
 }
 
-#[laravel::query]
-pub struct ResetLink {
-    #[default]
-    email: String,
+type ResetLink struct {
+    Email string
 }
 
-#[laravel::auth::page(reset_password)]
-pub async fn show_reset_password(
-    Params(token): Params<String>,
-    Query(ResetLink { email }): Query<ResetLink>,
-) -> Page {
-    inertia::render(
-        "auth/ResetPassword",
-        props! { "token" => token, "email" => email },
-    )
+// @auth.page(reset_password)
+func ShowResetPassword(req *httpx.Request) *httpx.Response {
+    token := req.Param("token")
+    email := req.Query("email")
+
+    return inertia.Render("auth/ResetPassword", map[string]any{
+        "token": token,
+        "email": email,
+    })
 }
 
-pub async fn reset_password(
-    passwords: Passwords<User>,
-    Valid(form): Valid<ResetPassword>,
-) -> laravel::Result<Redirect> {
-    passwords.reset(&form.email, &form.token, &form.password).await?;
+func ResetPassword(req *httpx.Request) *httpx.Response {
+    var form ResetPassword
+    if err := req.Validate(&form); err != nil {
+        return httpx.JSONError(err, 422)
+    }
 
-    Ok(redirect!(auth::show_login).with("status", "Your password has been reset."))
+    passwords := auth.Passwords[User](req.Context())
+    if err := passwords.Reset(form.Email, form.Token, form.Password); err != nil {
+        return httpx.JSONError(err, 500)
+    }
+
+    return httpx.Redirect().To("auth.show_login").With("status", "Your password has been reset.")
 }
 ```
 
@@ -152,119 +154,141 @@ Make the email field read-only, with `autocomplete="username"`, so a password ma
 
 `reset` doesn't log the user in. To log them in instead of sending them to the login page, pass the user that `reset` returns to `login`:
 
-```rust
-use laravel::auth::{Auth, Passwords};
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+)
 
-pub async fn reset_password(
-    passwords: Passwords<User>,
-    auth: Auth<User>,
-    Valid(form): Valid<ResetPassword>,
-) -> laravel::Result<Redirect> {
-    let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+func ResetPassword(req *httpx.Request) *httpx.Response {
+    var form ResetPassword
+    if err := req.Validate(&form); err != nil {
+        return httpx.JSONError(err, 422)
+    }
 
-    auth.login(&user).await?;
+    passwords := auth.Passwords[User](req.Context())
+    user, err := passwords.Reset(form.Email, form.Token, form.Password)
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
-    Ok(redirect!(dashboard::show))
+    auth.Guard[User](req.Context()).Login(user)
+
+    return httpx.Redirect().To("dashboard.show")
 }
 ```
 
 <a name="checking-a-link"></a>
 ### Checking a link before showing the form
 
-A user may open an expired or already-used link. To notify them before they enter a new password, call `validate` on the reset page. It returns the matching user, or `None`, without consuming the reset token:
+A user may open an expired or already-used link. To notify them before they enter a new password, call `validate` on the reset page. It returns the matching user, or `nil`, without consuming the reset token:
 
-```rust
-use laravel::auth::Passwords;
-use laravel::inertia::{self, Page, props};
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/inertia"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+)
 
-#[laravel::auth::page(reset_password)]
-pub async fn show_reset_password(
-    passwords: Passwords<User>,
-    Params(token): Params<String>,
-    Query(ResetLink { email }): Query<ResetLink>,
-) -> laravel::Result<Page> {
-    if passwords.validate(&email, &token).await?.is_none() {
-        return Ok(inertia::render("auth/ResetLinkExpired", props! {}));
+// @auth.page(reset_password)
+func ShowResetPassword(req *httpx.Request) *httpx.Response {
+    passwords := auth.Passwords[User](req.Context())
+    token := req.Param("token")
+    email := req.Query("email")
+
+    user, err := passwords.Validate(email, token)
+    if err != nil || user == nil {
+        return inertia.Render("auth/ResetLinkExpired", map[string]any{})
     }
 
-    Ok(inertia::render(
-        "auth/ResetPassword",
-        props! { "token" => token, "email" => email },
-    ))
+    return inertia.Render("auth/ResetPassword", map[string]any{
+        "token": token,
+        "email": email,
+    })
 }
 ```
 
 <a name="customizing-the-reset-email"></a>
 ## Customizing the reset email
 
-By default, Laravel sends password reset links using the built-in `laravel::auth::ResetPasswordEmail` mailable, which uses the subject "Reset your password" and renders with Laravel's [mail components](mail.md#mail-components).
+By default, Laravel sends password reset links using the built-in `auth.ResetPasswordEmail` mailable, which uses the subject "Reset your password" and renders with Laravel's [mail components](mail.md#mail-components).
 
 To customize the email's wording or layout without writing a custom mailable, copy `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` in your application and edit it to fit your brand. The template receives `url` for the reset link and `minutes` for the expiration window.
 
-To send a custom [mailable](mail.md#writing-mailables), such as a `ResetYourPassword` email greeting the user by name, call `send_reset_link_with`. It generates a reset token and passes both the user and reset token to your closure so you can build the link and queue the email. Because each reset token is bound to the email address passed in, include that same email address in the link:
+To send a custom [mailable](mail.md#writing-mailables), such as a `ResetYourPassword` email greeting the user by name, call `SendResetLinkWith`. It generates a reset token and passes both the user and reset token to your closure so you can build the link and queue the email. Because each reset token is bound to the email address passed in, include that same email address in the link:
 
-```rust
-use laravel::auth::Passwords;
-use laravel::mail;
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/framework/mail"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-pub async fn send_reset_link(
-    passwords: Passwords<User>,
-    Valid(form): Valid<ForgotPassword>,
-) -> laravel::Result<Redirect> {
-    passwords
-        .send_reset_link_with(&form.email, async |user, token| {
-            let url = route!(show_reset_password, token = &token, email = &form.email)?;
+func SendResetLink(req *httpx.Request) *httpx.Response {
+    var form ForgotPassword
+    if err := req.Validate(&form); err != nil {
+        return httpx.JSONError(err, 422)
+    }
 
-            mail::to(&user).queue(ResetYourPassword { name: user.name.clone(), url }).await
+    passwords := auth.Passwords[User](req.Context())
+    err := passwords.SendResetLinkWith(form.Email, func(user *User, token string) error {
+        url, _ := routing.URL("show_reset_password", map[string]string{
+            "token": token,
+            "email": form.Email,
         })
-        .await?;
 
-    Ok(
-        Redirect::back()
-            .with("status", "If that email has an account, we've sent it a reset link."),
-    )
+        return mail.To(user).Queue(&ResetYourPassword{
+            Name: user.Name,
+            URL:  url,
+        })
+    })
+
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
+
+    return httpx.Redirect().Back().With("status", "If that email has an account, we've sent it a reset link.")
 }
 ```
 
-Because a reset token allows changing the user's password, keep it out of unencrypted storage. Queue the email via `mail::to(..).queue(..)`, which encrypts queued mail, rather than placing the reset token in a plain [queued job](queues.md).
+Because a reset token allows changing the user's password, keep it out of unencrypted storage. Queue the email via `mail.To(value).Queue(value)`, which encrypts queued mail, rather than placing the reset token in a plain [queued job](queues.md).
 
 <a name="testing"></a>
 ## Testing
 
 To test a password reset, [fake mail](mail.md#testing), read the `token` from the queued `ResetPasswordEmail`, and submit the reset form with it:
 
-```rust
-use app::models::User;
-use laravel::auth::ResetPasswordEmail;
-use laravel::mail;
-use laravel::testing::prelude::*;
+```go
+import (
+    "testing"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/mail"
+    "github.com/deonthomasgy/laravel-go/framework/auth"
+    "github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-#[laravel::test]
-async fn users_can_reset_their_password(app: Application) -> laravel::Result<()> {
-    let mail = mail::fake();
-    let user = User::factory().create().await?;
+func TestUsersCanResetTheirPassword(t *testing.T) {
+    app := foundation.GetApp()
+    mailFake := mail.Fake()
+    user := UserFactory().Create()
 
-    app.post("/forgot-password")
-        .form([("email", user.email.as_str())])
-        .await
-        .assert_redirect();
+    app.Post("/forgot-password").
+        WithForm(map[string]string{"email": user.Email}).
+        Send().
+        AssertRedirect()
 
-    let emails = mail.queued::<ResetPasswordEmail>();
-    let token = &emails[0].mailable().token;
+    emails := mailFake.Queued(auth.ResetPasswordEmail{})
+    token := emails[0].Mailable().Token
 
-    app.post("/reset-password")
-        .form([
-            ("token", token.as_str()),
-            ("email", user.email.as_str()),
-            ("password", "new-password"),
-            ("password_confirmation", "new-password"),
-        ])
-        .await
-        .assert_redirect_to(route!(auth::show_login)?);
-
-    Ok(())
+    app.Post("/reset-password").
+        WithForm(map[string]string{
+            "token":                 token,
+            "email":                 user.Email,
+            "password":              "new-password",
+            "password_confirmation": "new-password",
+        }).
+        Send().
+        AssertRedirectTo(routing.URL("auth.show_login"))
 }
 ```

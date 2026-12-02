@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Console
 
@@ -45,37 +45,44 @@ Every command boots your application and executes inside an [application context
 <a name="writing-commands"></a>
 ## Writing commands
 
-Beyond the built-in commands, you can write your own. New applications place each command in its own file under `src/console/`. Define a command by annotating an async function with `#[command]` and its name. Its parameters define the command's input, parsed into typed values by [clap](https://docs.rs/clap/latest/clap/_derive/). For example, this command publishes a draft post:
+Beyond the built-in commands, you can write your own. New applications place each command in its own file under `src/console/`. Define a command by annotating an asynchronous function with `Command` and its name. Its parameters define the command's input, parsed into typed values by [flag](https://pkg.go.dev/flag/latest/flag/_derive/). For example, this command publishes a draft post:
 
-```rust
-use laravel::console::{Console, command};
-use laravel::model::update;
+```go
+import (
+    "context"
+    "fmt"
 
-use crate::models::Post;
+    "github.com/deonthomasgy/laravel-go/framework/console"
+    "github.com/deonthomasgy/laravel-go/framework/database/orm"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-/// Publish a draft post.
-#[command("posts:publish")]
-pub async fn publish_post(
-    /// The ID of the post to publish.
-    id: i64,
-    /// Publish the post again if it's already published.
-    #[arg(long)]
-    force: bool,
-    console: &mut Console,
-) -> laravel::Result<()> {
-    let mut post = Post::find_or_fail(id).await?;
+// PublishPost publishes a draft post.
+type PublishPost struct {
+    ID    int64 `arg:"id" help:"The ID of the post to publish."`
+    Force bool  `flag:"force" help:"Publish the post again if it's already published."`
+}
 
-    if post.published_at.is_some() && !force {
-        console.info(format!("Post `{id}` is already published."));
-
-        return Ok(());
+func (c *PublishPost) Handle(ctx context.Context, console *console.Console) error {
+    post, err := models.Post().FindOrFail(ctx, c.ID)
+    if err != nil {
+        return err
     }
 
-    update!(post { published_at: laravel::now() }).await?;
+    if post.PublishedAt != nil && !c.Force {
+        console.Info(fmt.Sprintf("Post `%d` is already published.", c.ID))
 
-    console.success(format!("Post `{id}` published."));
+        return nil
+    }
 
-    Ok(())
+    post.PublishedAt = orm.Now()
+    if err := post.Save(ctx); err != nil {
+        return err
+    }
+
+    console.Success(fmt.Sprintf("Post `%d` published.", c.ID))
+
+    return nil
 }
 ```
 
@@ -86,33 +93,31 @@ laravel posts:publish 42 --force
 laravel posts:publish --help
 ```
 
-In addition to CLI arguments, a command may accept `&mut Console` for output and prompts, [services](container.md) via `Inject<T>`, [config sections](configuration.md#your-own-config-sections) via `Section<T>`, and `&Application`, in any order. These injected parameters are excluded from command-line parsing. For example, the included `inspire` command takes `Inject<Inspiring>` to retrieve its quotes.
+In addition to CLI arguments, a command may accept `*console.Console` for output and prompts, [services](container.md) via `Inject<T>`, [config sections](configuration.md#your-own-config-sections) via `Section<T>`, and `&Application`, in any order. These injected parameters are excluded from command-line parsing. For example, the included `inspire` command takes `Inject<Inspiring>` to retrieve its quotes.
 
 <a name="arguments-and-options"></a>
 ### Arguments and options
 
-A plain parameter like `id` above defines a positional argument. `#[arg(..)]` supports any of clap's [argument attributes](https://docs.rs/clap/latest/clap/_derive/#arg-attributes), including `long` for named options, `short` for single-letter flags, and `default_value_t` for default values. This version of `posts:publish` accepts multiple IDs and a `--min-votes` option:
+A plain parameter like `id` above defines a positional argument. ``flag:"value"`` supports any of flag's [argument attributes](https://pkg.go.dev/flag/latest/flag/_derive/#arg-attributes), including `long` for named options, `short` for single-letter flags, and `default:""` for default values. This version of `posts:publish` accepts multiple IDs and a `--min-votes` option:
 
-```rust
-use laravel::console::{Console, command};
+```go
+import (
+    "context"
 
-/// Publish draft posts.
-#[command("posts:publish")]
-pub async fn publish_posts(
-    /// The IDs of the posts to publish.
-    #[arg(required = true)]
-    ids: Vec<i64>,
-    /// Publish posts that are already published again.
-    #[arg(short, long)]
-    force: bool,
-    /// Publish only the posts with at least this many votes.
-    #[arg(long, value_name = "VOTES", default_value_t = 0)]
-    min_votes: i64,
-    console: &mut Console,
-) -> laravel::Result<()> {
+    "github.com/deonthomasgy/laravel-go/framework/console"
+)
+
+// PublishPosts publishes draft posts.
+type PublishPosts struct {
+    IDs      []int64 `arg:"ids" required:"true" help:"The IDs of the posts to publish."`
+    Force    bool    `flag:"force,f" help:"Publish posts that are already published again."`
+    MinVotes int64   `flag:"min-votes" default:"0" placeholder:"VOTES" help:"Publish only the posts with at least this many votes."`
+}
+
+func (c *PublishPosts) Handle(ctx context.Context, console *console.Console) error {
     // ...
 
-    Ok(())
+    return nil
 }
 ```
 
@@ -122,85 +127,112 @@ Clap converts snake-case parameter names into kebab-case flags:
 laravel posts:publish 3 7 12 -f --min-votes=10
 ```
 
-Each parameter's Go type determines how clap parses it:
+Each parameter's Go type determines how flag parses it:
 
 | Type | Command-line behavior |
 | --- | --- |
-| `i64`, `String`, `PathBuf`, and other parsed types | Required value. |
-| `Option<T>` | Optional value. |
-| `bool` with `#[arg(long)]` | Boolean switch, such as `--force`. |
-| `Vec<T>` | Repeated value, such as `--tag rust --tag laravel`. |
-| Enum deriving `clap::ValueEnum` with `#[arg(value_enum)]` | One of the enum's variants, listed in `--help`. |
-| Struct deriving `clap::Args` with `#[command(flatten)]` | Shared group of options reused across commands. |
+| `i64`, `string`, `string`, and other parsed types | Required value. |
+| `*T` | Optional value. |
+| `bool` with ``flag:"value"`` | Boolean switch, such as `--force`. |
+| `[]T` | Repeated value, such as `--tag go --tag laravel`. |
+| Enum implementing `console.ValueEnum` with `enum:""` | One of the enum's variants, listed in `--help`. |
+| Struct implementing `console.Args` with `embed` | Shared group of options reused across commands. |
 
-Command-level attributes, such as aliases, follow the command name. Any of clap's [command attributes](https://docs.rs/clap/latest/clap/_derive/#command-attributes) are supported:
+Command-level attributes, such as aliases, follow the command name. Any of flag's [command attributes](https://pkg.go.dev/flag/latest/flag/_derive/#command-attributes) are supported:
 
-```rust
-#[command("posts:publish", visible_alias = "publish")]
+```go
+type PublishPost struct {
+    // ...
+}
+
+func (c *PublishPost) Signature() string {
+    return "posts:publish"
+}
+
+func (c *PublishPost) Aliases() []string {
+    return []string{"publish"}
+}
 ```
 
-To derive clap traits, import `clap` from `laravel::console` rather than adding a separate `clap` dependency to your `Cargo.toml`.
+To implementation flag traits, import `flag` from `github.com/deonthomasgy/laravel-go/framework/console` rather than adding a separate `flag` dependency to your `go.mod`.
 
 <a name="exit-status"></a>
 ### Exit status
 
-A command returning `()` or `Ok(())` exits with status `0`. To return a specific exit code, return `u8` or `laravel::Result<u8>`. For example, this command exits with status `1` if the post is already published:
+A command returning `()` or `Ok(())` exits with status `0`. To return a specific exit code, return `u8` or `(int, error)`. For example, this command exits with status `1` if the post is already published:
 
-```rust
-use laravel::console::{Console, command};
-use laravel::model::update;
+```go
+import (
+    "context"
+    "fmt"
 
-use crate::models::Post;
+    "github.com/deonthomasgy/laravel-go/framework/console"
+    "github.com/deonthomasgy/laravel-go/framework/database/orm"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-/// Publish a draft post.
-#[command("posts:publish")]
-pub async fn publish_post(id: i64, console: &mut Console) -> laravel::Result<u8> {
-    let mut post = Post::find_or_fail(id).await?;
+// PublishPost publishes a draft post.
+type PublishPost struct {
+    ID int64 `arg:"id"`
+}
 
-    if post.published_at.is_some() {
-        console.error(format!("Post `{id}` is already published."));
-
-        return Ok(1);
+func (c *PublishPost) Handle(ctx context.Context, console *console.Console) (int, error) {
+    post, err := models.Post().FindOrFail(ctx, c.ID)
+    if err != nil {
+        return 1, err
     }
 
-    update!(post { published_at: laravel::now() }).await?;
+    if post.PublishedAt != nil {
+        console.Error(fmt.Sprintf("Post `%d` is already published.", c.ID))
 
-    Ok(0)
+        return 1, nil
+    }
+
+    post.PublishedAt = orm.Now()
+    if err := post.Save(ctx); err != nil {
+        return 1, err
+    }
+
+    return 0, nil
 }
 ```
 
-If a command returns `Err` or panics, Laravel prints the error to stderr, reports it through your [error handler](errors.md#reporting-errors), and exits with status `1`. In the example above, `find_or_fail` returns an error when the post does not exist, so propagating it with `?` handles missing records cleanly.
+If a command returns `Err` or panics, Laravel prints the error to stderr, reports it through your [error handler](errors.md#reporting-errors), and exits with status `1`. In the example above, `FindOrFail` returns an error when the post does not exist, so propagating it by returning the error handles missing records cleanly.
 
 <a name="command-structs"></a>
 ### Command structs
 
-If you prefer organizing a command's input in a struct, derive `clap::Parser` on the struct and place `#[laravel::console::command]` on the `impl` block containing its `handle` method. The struct's fields define the CLI arguments, and `handle` accepts the same injected parameters as a command function:
+If you prefer organizing a command's input in a struct, implementation `console.Parser` on the struct and place `console.Register` on the method set containing its `handle` method. The struct's fields define the CLI arguments, and `handle` accepts the same injected parameters as a command function:
 
-```rust
-use laravel::console::{Console, clap};
-use laravel::model::update;
+```go
+import (
+    "context"
+    "fmt"
 
-use crate::models::Post;
+    "github.com/deonthomasgy/laravel-go/framework/console"
+    "github.com/deonthomasgy/laravel-go/framework/database/orm"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-/// Publish a draft post.
-#[derive(clap::Parser)]
-#[command(name = "posts:publish")]
-pub struct PublishPost {
-    /// The ID of the post to publish.
-    id: i64,
+// PublishPost publishes a draft post.
+type PublishPost struct {
+    ID int64 `arg:"id" help:"The ID of the post to publish."`
 }
 
-#[laravel::console::command]
-impl PublishPost {
-    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
-        let mut post = Post::find_or_fail(self.id).await?;
-
-        update!(post { published_at: laravel::now() }).await?;
-
-        console.success(format!("Post `{}` published.", self.id));
-
-        Ok(())
+func (c *PublishPost) Handle(ctx context.Context, console *console.Console) error {
+    post, err := models.Post().FindOrFail(ctx, c.ID)
+    if err != nil {
+        return err
     }
+
+    post.PublishedAt = orm.Now()
+    if err := post.Save(ctx); err != nil {
+        return err
+    }
+
+    console.Success(fmt.Sprintf("Post `%d` published.", c.ID))
+
+    return nil
 }
 ```
 
@@ -209,14 +241,14 @@ Unlike command functions, command structs must be [registered explicitly](#regis
 <a name="registering-commands"></a>
 ## Registering commands
 
-Laravel automatically discovers and registers every `#[command]` function in your application's `app` crate, regardless of which module it lives in, as long as the module is declared with `mod`.
+Laravel automatically discovers and registers every `Command` function in your application's `app` package, regardless of which module it lives in, as long as the module is declared with `mod`.
 
-Register [command structs](#command-structs) in `src/app.rs` using `commands.add`:
+Register [command structs](#command-structs) in `app/app.go` using `commands.add`:
 
-```rust
-Application::configure()
-    .with_commands(|commands, _config| {
-        commands.add::<PublishPost>();
+```go
+foundation.Configure().
+    WithCommands(func(commands *console.Kernel, config *config.Config) {
+        commands.Add(&PublishPost{})
     })
 ```
 
@@ -229,37 +261,48 @@ To run console commands on a recurring schedule, configure them in the [task sch
 
 Commands write status messages and primary output to separate streams so piped output stays clean. Status messages go to stderr with colored markers:
 
-```rust
-console.info("Importing users...");
-console.warn("Skipping a duplicate.");
-console.error("Could not read users.csv.");
-console.step("Installing dependencies...");
-console.success("Imported.");
+```go
+console.Info("Importing users...")
+console.Warn("Skipping a duplicate.")
+console.Error("Could not read users.csv.")
+console.Step("Installing dependencies...")
+console.Success("Imported.")
 ```
 
-Primary output goes to stdout. Use `line` to print a plain line and `new_line` to print a blank line:
+Primary output goes to stdout. Use `line` to print a plain line and `NewLine` to print a blank line:
 
-```rust
-console.line("Import complete.");
-console.new_line();
-console.line("Next steps...");
+```go
+console.Line("Import complete.")
+console.NewLine()
+console.Line("Next steps...")
 ```
 
 `table` also writes to stdout and wraps cells to fit the terminal width. Pass a header array and rows of matching length:
 
-```rust
-let users = User::all().await?;
+```go
+import "context"
 
-console.table(
-    ["Name", "Email"],
-    users.iter().map(|user| [&user.name, &user.email]),
-);
+func Example(ctx context.Context) any {
+users, err := models.User.All(ctx)
+if err != nil {
+	return err
+}
+
+var rows [][]string
+for _, user := range users {
+	rows = append(rows, []string{user.Name, user.Email})
+}
+
+c.Table([]string{"Name", "Email"}, rows)
+
+return nil
+}
 ```
 
 To display a titled message block on stderr, such as post-install instructions, use `note`:
 
-```rust
-console.note("Next steps", "Review your configuration, then run the import.");
+```go
+console.Note("Next steps", "Review your configuration, then run the import.")
 ```
 
 <a name="styled-text"></a>
@@ -267,22 +310,22 @@ console.note("Next steps", "Review your configuration, then run the import.");
 
 To style parts of a line, use `markup`. Tags accept `fg`, `bg`, and `options` separated by semicolons, and `</>` closes the tag:
 
-```rust
-use laravel::console::escape_markup;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/console"
 
-console.markup(
+console.Markup(
     "<fg=black;bg=cyan> Notice </> <fg=emerald-400;options=bold>Ready</>",
-);
+)
 
-let name = console.ask("What is your name?").await?;
+name, _ := console.Ask("What is your name?").Run(ctx)
 
-console.markup(format!(
-    "<fg=sky-400>Hello, {}.</>",
-    escape_markup(&name),
-));
+console.Markup(fmt.Sprintf(
+    "<fg=sky-400>Hello, %s.</>",
+    console.EscapeMarkup(name),
+))
 ```
 
-Colors accept ANSI names such as `red`, [Tailwind CSS colors](https://tailwindcss.com/docs/colors) such as `emerald-400`, or hex codes such as `#ff8800`. Always wrap untrusted or user-supplied text with `escape_markup` so `<` characters are not parsed as tags.
+Colors accept ANSI names such as `red`, [Tailwind CSS colors](https://tailwindcss.com/docs/colors) such as `emerald-400`, or hex codes such as `#ff8800`. Always wrap untrusted or user-supplied text with `EscapeMarkup` so `<` characters are not parsed as tags.
 
 <a name="quiet-and-verbose-output"></a>
 ### Quiet and verbose output
@@ -295,13 +338,13 @@ laravel users:import -vvv
 laravel users:import --quiet
 ```
 
-Write verbosity-gated messages using `verbose`, `very_verbose`, and `debug`. Each line prints only when the user passes that verbosity level or higher:
+Write verbosity-gated messages using `verbose`, `VeryVerbose`, and `debug`. Each line prints only when the user passes that verbosity level or higher:
 
-```rust
-console.info("Importing users...");
-console.verbose("Reading users.csv");
-console.very_verbose("Checking each user record");
-console.debug("Using the CSV importer");
+```go
+console.Info("Importing users...")
+console.Verbose("Reading users.csv")
+console.VeryVerbose("Checking each user record")
+console.Debug("Using the CSV importer")
 ```
 
 | Flag | Output shown |
@@ -309,94 +352,96 @@ console.debug("Using the CSV importer");
 | `-q`, `--quiet` | `console.error` and command failures only. |
 | None | Standard messages, output, and progress displays. |
 | `-v` | Adds `verbose` lines. |
-| `-vv` | Adds `very_verbose` lines. |
+| `-vv` | Adds `VeryVerbose` lines. |
 | `-vvv` | Adds `debug` lines. |
 
 When computing diagnostic output is expensive, check the verbosity level before doing the work:
 
-```rust
-if console.is_verbose() {
-    let count = User::query().count().await?;
+```go
+if console.IsVerbose() {
+    count, _ := models.User().Query().Count(ctx)
 
-    console.verbose(format!("{count} users before the import"));
+    console.Verbose(fmt.Sprintf("%d users before the import", count))
 }
 ```
 
-Use `is_very_verbose`, `is_debug`, and `is_quiet` to check the other levels.
+Use `IsVeryVerbose`, `IsDebug`, and `IsQuiet` to check the other levels.
 
 <a name="prompting-for-input"></a>
 ## Prompting for input
 
 When a command needs interactive input from the person running it, such as the name and email of a new user, use `ask` for text, `password` for hidden input, and `confirm` for yes-or-no questions:
 
-```rust
-use laravel::console::{Console, command};
-use laravel::model::create;
+```go
+import (
+    "context"
 
-use crate::models::User;
+    "github.com/deonthomasgy/laravel-go/framework/console"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-/// Create a user.
-#[command("user:create")]
-pub async fn create_user(console: &mut Console) -> laravel::Result<()> {
-    let name = console.ask("What is the user's name?").required(true).await?;
-    let email = console.ask("What is their email address?").required(true).await?;
-    let password = console.password("Choose a password").required(true).await?;
+// CreateUser creates a user.
+type CreateUser struct{}
 
-    if !console.confirm("Create the user?").default(true).await? {
-        return Ok(());
+func (c *CreateUser) Handle(ctx context.Context, console *console.Console) error {
+    name, _ := console.Ask("What is the user's name?").Required(true).Run(ctx)
+    email, _ := console.Ask("What is their email address?").Required(true).Run(ctx)
+    password, _ := console.Password("Choose a password").Required(true).Run(ctx)
+
+    if !console.Confirm("Create the user?").Default(true).Run(ctx) {
+        return nil
     }
 
-    create!(User {
-        name: &name,
-        email: &email,
-        password: &password,
-    })
-    .await?;
+    user := models.User{
+        Name:     name,
+        Email:    email,
+        Password: password,
+    }
 
-    console.success("User created.");
+    if err := user.Create(ctx); err != nil {
+        return err
+    }
 
-    Ok(())
+    console.Success("User created.")
+
+    return nil
 }
 ```
 
-`ask` and `password` return a `String`, while `confirm` returns a `bool`. You may provide a `default` that the user can accept by pressing Enter:
+`ask` and `password` return a `string`, while `confirm` returns a `bool`. You may provide a `default` that the user can accept by pressing Enter:
 
-```rust
-let queue = console.ask("Which queue?").default("default").await?;
+```go
+queue, _ := console.Ask("Which queue?").Default("default").Run(ctx)
 ```
 
-If the user presses Ctrl+C during a prompt, Laravel returns `PromptError::Cancelled`. Propagating it with `?` exits the command with status `130` without reporting an error.
+If the user presses Ctrl+C during a prompt, Laravel returns `console.ErrCancelled`. Propagating it by returning the error exits the command with status `130` without reporting an error.
 
 <a name="validating-answers"></a>
 ### Validating answers
 
 Passing `.required(true)` rejects empty answers. For custom validation rules, attach a `validate` closure that returns an error message when the input is invalid:
 
-```rust
-let email = console
-    .ask("What is their email address?")
-    .placeholder("you@example.com")
-    .required(true)
-    .validate(|email: &String| {
-        if email.contains('@') {
-            Ok(())
-        } else {
-            Err("Enter an email address.")
+```go
+email, _ := console.Ask("What is their email address?").
+    Placeholder("you@example.com").
+    Required(true).
+    Validate(func(val string) error {
+        if !strings.Contains(val, "@") {
+            return errors.New("Enter an email address.")
         }
-    })
-    .await?;
+        return nil
+    }).
+    Run(ctx)
 
-let password = console
-    .password("Choose a password")
-    .required(true)
-    .validate(|password: &String| {
-        if password.len() >= 8 {
-            Ok(())
-        } else {
-            Err("Use at least eight characters.")
+password, _ := console.Password("Choose a password").
+    Required(true).
+    Validate(func(val string) error {
+        if len(val) < 8 {
+            return errors.New("Use at least eight characters.")
         }
-    })
-    .await?;
+        return nil
+    }).
+    Run(ctx)
 ```
 
 In an interactive terminal, validation errors re-prompt the user until they provide a valid answer. Because `validate` is synchronous, load any data it needs (such as existing emails) before displaying the prompt. `placeholder` renders dimmed hint text in an empty input without setting a default value.
@@ -404,45 +449,41 @@ In an interactive terminal, validation errors re-prompt the user until they prov
 <a name="menus"></a>
 ### Menus
 
-Use `choice` to present a single-select menu navigated with arrow keys, and `multiselect` to allow toggling multiple options with the space bar. When given string options, `choice` returns a `String` and `multiselect` returns a `Vec<String>`:
+Use `choice` to present a single-select menu navigated with arrow keys, and `multiselect` to allow toggling multiple options with the space bar. When given string options, `choice` returns a `string` and `multiselect` returns a `[]string`:
 
-```rust
-let queue = console
-    .choice("Which queue?", ["default", "high"])
-    .default("default")
-    .await?;
+```go
+queue, _ := console.Choice("Which queue?", []string{"default", "high"}).
+    Default("default").
+    Run(ctx)
 
-let roles = console
-    .multiselect("Which roles?", ["admin", "editor", "viewer"])
-    .default(["editor"])
-    .await?;
+roles, _ := console.Multiselect("Which roles?", []string{"admin", "editor", "viewer"}).
+    Default([]string{"editor"}).
+    Run(ctx)
 ```
 
 Defaults match an option's value rather than its index. Chain `.searchable()` on either menu to let users filter options by typing, and `.required(true)` on `multiselect` to require at least one selection.
 
 When you want an option's display label to differ from its returned value, pass `Choice` items. Each `Choice` can also include a hint and preserves your value's Go type, such as an enum:
 
-```rust
-use laravel::console::Choice;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/console"
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Environment {
-    Production,
-    Staging,
+type Environment string
+
+const (
+	Production Environment = "production"
+	Staging    Environment = "staging"
+)
+
+func Example(ctx context.Context, c *console.Console) error {
+	env, err := c.Choice(ctx, "Which environment?", []console.Choice{
+		console.NewChoice(Production, "Production").Hint("Live customer traffic"),
+		console.NewChoice(Staging, "Staging").Hint("Testing environment"),
+	}).
+		Default(Staging).
+		Do()
+	return err
 }
-
-let environment = console
-    .choice(
-        "Which environment?",
-        [
-            Choice::new(Environment::Production, "Production")
-                .hint("Live customer traffic"),
-            Choice::new(Environment::Staging, "Staging")
-                .hint("Testing environment"),
-        ],
-    )
-    .default(Environment::Staging)
-    .await?;
 ```
 
 Defaults, validation callbacks, and scripted test answers all operate on the underlying choice values rather than their display labels.
@@ -452,38 +493,35 @@ Defaults, validation callbacks, and scripted test answers all operate on the und
 
 `ask` can suggest completions as the user types, using either a static list or a closure that receives the current input:
 
-```rust
-let language = console
-    .ask("Which language?")
-    .autocomplete(["Rust", "Go", "TypeScript"])
-    .await?;
+```go
+language, err := c.Ask(ctx, "Which language?").
+	Autocomplete([]string{"Go", "TypeScript", "Python"}).
+	Do()
 
-let emails = User::query().pluck(User::email).await?;
+emails, _ := models.User.Query().Pluck(ctx, "email")
 
-let email = console
-    .ask("Which user?")
-    .autocomplete(move |input: &str| {
-        emails
-            .iter()
-            .filter(|email| email.starts_with(input))
-            .cloned()
-            .collect()
-    })
-    .await?;
+email, err := c.Ask(ctx, "Which user?").
+	Choices(emails).
+	Do()
+if err != nil {
+	return err
+}
+
+c.Info("Selected " + language + " for " + email)
 ```
 
 Autocomplete suggestions do not restrict what the user may enter, so add `.validate(..)` if the input must match a known option. Keep autocomplete closures fast since they run on every keystroke.
 
 For longer responses, chain `.multiline()`. Pressing Enter inserts a newline; pressing **Escape** previews the text and **Enter** submits it:
 
-```rust
-let description = console.ask("Describe your project").multiline().await?;
+```go
+description, _ := console.Ask("Describe your project").Multiline().Run(ctx)
 ```
 
 <a name="running-unattended"></a>
 ### Running unattended
 
-When a deploy script or cron job runs your command, nobody is present to answer interactive prompts. Pass `--no-interaction` (`-n`) to automatically answer every prompt with its default value. Laravel also enters non-interactive mode automatically when stdin is not attached to a terminal. Every prompt (including confirmations) must define a `.default(..)` in non-interactive mode, or the command fails with `PromptError::NonInteractive`.
+When a deploy script or cron job runs your command, nobody is present to answer interactive prompts. Pass `--no-interaction` (`-n`) to automatically answer every prompt with its default value. Laravel also enters non-interactive mode automatically when stdin is not attached to a terminal. Every prompt (including confirmations) must define a `.default(..)` in non-interactive mode, or the command fails with `console.ErrNonInteractive`.
 
 Because `--quiet` does not disable prompts on its own, pass both flags for fully unattended runs:
 
@@ -496,40 +534,46 @@ laravel user:create --quiet --no-interaction
 
 When a command processes thousands of records, displaying a progress bar shows how far along the work is. Use a progress bar when you know the total number of items, or a spinner when the total is unknown. For example, this command deletes unpublished drafts while advancing a progress bar:
 
-```rust
-use laravel::console::{Console, command};
+```go
+import (
+    "context"
 
-use crate::models::Post;
+    "github.com/deonthomasgy/laravel-go/framework/console"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-/// Delete every unpublished draft.
-#[command("posts:prune")]
-pub async fn prune_drafts(console: &mut Console) -> laravel::Result<()> {
-    let drafts = Post::query()
-        .filter(Post::published_at.is_null())
-        .get()
-        .await?;
+// PruneDrafts deletes every unpublished draft.
+type PruneDrafts struct{}
 
-    let mut progress = console.progress(drafts.len() as u64, "Deleting drafts...")?;
-
-    for draft in drafts {
-        draft.delete().await?;
-        progress.advance(1);
+func (c *PruneDrafts) Handle(ctx context.Context, console *console.Console) error {
+    drafts, err := models.Post().Query().
+        WhereNull("published_at").
+        Get(ctx)
+    if err != nil {
+        return err
     }
 
-    progress.finish("Drafts deleted.")?;
+    progress := console.Progress(uint64(len(drafts)), "Deleting drafts...")
 
-    Ok(())
+    for _, draft := range drafts {
+        draft.Delete(ctx)
+        progress.Advance(1)
+    }
+
+    progress.Finish("Drafts deleted.")
+
+    return nil
 }
 ```
 
 A spinner follows the same lifecycle without a total count:
 
-```rust
-let spinner = console.spinner("Loading users...")?;
+```go
+spinner := console.Spinner("Loading users...")
 
-let users = User::all().await?;
+users, _ := models.User().All(ctx)
 
-spinner.finish("Users loaded.")?;
+spinner.Finish("Users loaded.")
 ```
 
 Call `message` to update the display's label and `hint` to render dimmed text underneath it. End any progress bar or spinner with `finish`, `cancel`, or `fail`. These methods only update the visual display; return an exit code or error from your command to control its exit status.
@@ -539,237 +583,249 @@ Because a progress display holds a mutable borrow of `Console` until finished, c
 <a name="processing-collections"></a>
 ### Processing collections
 
-`progress_each` iterates over a collection, runs an async closure for each item, and advances the progress bar automatically, returning the collected outputs in order. Here is `posts:prune` written with `progress_each`:
+`ProgressEach` iterates over a collection, runs an asynchronous closure for each item, and advances the progress bar automatically, returning the collected outputs in order. Here is `posts:prune` written with `ProgressEach`:
 
-```rust
-let drafts = Post::query()
-    .filter(Post::published_at.is_null())
-    .get()
-    .await?;
+```go
+drafts, _ := models.Post().Query().
+    WhereNull("published_at").
+    Get(ctx)
 
-console
-    .progress_each("Deleting drafts", drafts, async |draft, mut progress| {
-        progress.message(format!("Deleting {}", draft.title));
+console.ProgressEach(ctx, "Deleting drafts", drafts, func(ctx context.Context, draft *models.Post, progress *console.ProgressTask) error {
+    progress.Message(fmt.Sprintf("Deleting %s", draft.Title))
 
-        draft.delete().await
-    })
-    .await?;
+    return draft.Delete(ctx)
+})
 ```
 
-The collection must have a known length (such as a `Vec`, array, or range). If any iteration returns an error, `progress_each` stops immediately and returns that error.
+The collection must have a known length (such as a `[]T`, array, or range). If any iteration returns an error, `ProgressEach` stops immediately and returns that error.
 
 <a name="running-work-with-a-spinner"></a>
 ### Running work with a spinner
 
-Use `spin` to show a spinner while an async closure executes and return its output:
+Use `spin` to show a spinner while an asynchronous closure executes and return its output:
 
-```rust
-let users = console
-    .spin("Loading users...", async || User::all().await)
-    .await?;
+```go
+users, _ := console.Spin(ctx, "Loading users...", func(ctx context.Context) ([]*models.User, error) {
+    return models.User().All(ctx)
+})
 ```
 
 If the closure returns an error, the spinner marks itself as failed and `spin` propagates the error.
 
-To render multiple progress bars and spinners together under a shared heading, use `progress_group`.
+To render multiple progress bars and spinners together under a shared heading, use `ProgressGroup`.
 
 <a name="handling-signals"></a>
 ## Handling signals
 
-The operating system sends your command a signal when someone presses Ctrl+C or when a process manager sends `SIGTERM`. By default, the command terminates immediately. To finish the current unit of work before exiting, call `console.trap_shutdown` and check `is_requested` at a safe checkpoint. For example, this command deletes drafts in pages and stops after finishing the current page:
+The operating system sends your command a signal when someone presses Ctrl+C or when a process manager sends `SIGTERM`. By default, the command terminates immediately. To finish the current unit of work before exiting, call `console.TrapShutdown` and check `IsRequested` at a safe checkpoint. For example, this command deletes drafts in pages and stops after finishing the current page:
 
-```rust
-use laravel::console::{Console, command};
-use laravel::stream::TryStreamExt;
+```go
+import (
+    "context"
 
-use crate::models::Post;
+    "github.com/deonthomasgy/laravel-go/framework/console"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-/// Delete every unpublished draft.
-#[command("posts:prune")]
-pub async fn prune_drafts(console: &mut Console) -> laravel::Result<u8> {
-    let shutdown = console.trap_shutdown()?;
+// PruneDrafts deletes every unpublished draft.
+type PruneDrafts struct{}
 
-    let mut pages = Post::query()
-        .filter(Post::published_at.is_null())
-        .chunk_by_id(100);
+func (c *PruneDrafts) Handle(ctx context.Context, console *console.Console) (int, error) {
+    shutdown := console.TrapShutdown()
 
-    while let Some(drafts) = pages.try_next().await? {
-        for draft in drafts {
-            draft.delete().await?;
+    pages := models.Post().Query().
+        WhereNull("published_at").
+        ChunkById(ctx, 100)
+
+    for pages.Next() {
+        drafts := pages.Items()
+        for _, draft := range drafts {
+            draft.Delete(ctx)
         }
 
-        if shutdown.is_requested() {
-            console.info("Stopped. Run the command again to delete the rest.");
+        if shutdown.IsRequested() {
+            console.Info("Stopped. Run the command again to delete the rest.")
 
-            return Ok(130);
+            return 130, nil
         }
     }
 
-    Ok(0)
+    return 0, nil
 }
 ```
 
-`trap_shutdown` traps Ctrl+C (`Signal::Interrupt`) on all platforms and `SIGTERM` (`Signal::Terminate`) on Unix. Trapping a signal does not exit the command or change its exit status. Returning `Ok(130)` when interrupted follows the standard shell convention for Ctrl+C so calling scripts know the work did not finish.
+`TrapShutdown` traps Ctrl+C (`console.SignalInterrupt`) on all platforms and `SIGTERM` (`console.SignalTerminate`) on Unix. Trapping a signal does not exit the command or change its exit status. Returning `Ok(130)` when interrupted follows the standard shell convention for Ctrl+C so calling scripts know the work did not finish.
 
-The `Shutdown` handle returned by `trap_shutdown` is `Clone` and provides `wait`, so you can race an async operation against shutdown using `task::select!`:
+The `Shutdown` handle returned by `TrapShutdown` is `Clone` and provides `wait`, so you can race an asynchronous operation against shutdown using `select`:
 
-```rust
-use laravel::task;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/foundation"
 
-task::select! {
-    result = sync_feeds() => result?,
-    _ = shutdown.wait() => {
-        console.info("Shutting down...");
+select {
+case err := <-syncFeeds():
+    if err != nil {
+        return err
     }
+case <-shutdown.Wait():
+    console.Info("Shutting down...")
 }
 ```
 
-To handle other signals, such as `Signal::Hangup` to reload configuration on Unix, register a callback with `console.trap`. Signal callbacks execute on the command's task while it awaits, so keep them brief and handle cleanup in your main loop:
+To handle other signals, such as `console.SignalHangup` to reload configuration on Unix, register a callback with `console.trap`. Signal callbacks execute on the command's task while it awaits, so keep them brief and handle cleanup in your main loop:
 
-```rust
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+```go
+import "context"
 
-use laravel::console::Signal;
+import (
 
-let reload = Arc::new(AtomicBool::new(false));
-let flag = Arc::clone(&reload);
+	"sync/atomic"
+	"os/signal"
+	"syscall"
+	"github.com/deonthomasgy/laravel-go/framework/console"
+)
+func Example(ctx context.Context) any {
+var reload atomic.Bool
 
-console.trap(Signal::Hangup, move |_| {
-    flag.store(true, Ordering::Relaxed);
-})?;
+c.Trap(syscall.SIGHUP, func(s console.Signal) {
+	reload.Store(true)
+})
+
+return nil
+}
 ```
 
-`Signal::Interrupt` handles Ctrl+C on all platforms. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`.
+`console.SignalInterrupt` handles Ctrl+C on all platforms. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`.
 
 <a name="long-running-commands"></a>
 ### Long-running commands
 
-Commands such as `serve`, `queue:work`, or a custom feed poller run indefinitely until stopped. By default, Laravel wraps each command in a `command` [span](logging.md#command-context) for its entire lifetime. On a command that never exits, that span stays open forever and groups all work into a single unfinished [trace](tracing.md). Add `long_running` to the attribute so the command runs without an enclosing span:
+Commands such as `serve`, `queue:work`, or a custom feed poller run indefinitely until stopped. By default, Laravel wraps each command in a `command` [span](logging.md#command-context) for its entire lifetime. On a command that never exits, that span stays open forever and groups all work into a single unfinished [trace](tracing.md). Add `LongRunning` to the attribute so the command runs without an enclosing span:
 
-```rust
-use laravel::console::command;
-use laravel::prelude::*;
-use laravel::task;
+```go
+import (
+    "context"
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/console"
+)
 
-use crate::feeds;
+// WatchFeeds fetches new posts from every feed until stopped.
+type WatchFeeds struct{}
 
-/// Fetch new posts from every feed until stopped.
-#[command("feeds:watch", long_running)]
-pub async fn watch_feeds() -> laravel::Result<()> {
-    loop {
-        feeds::refresh().await?;
+func (c *WatchFeeds) Handle(ctx context.Context) error {
+    for {
+        feeds.Refresh(ctx)
 
-        task::sleep(5.minutes()).await;
+        time.Sleep(5 * time.Minute)
     }
 }
 ```
 
-For a [command struct](#command-structs), write `#[laravel::console::command(long_running)]` on the `impl` block.
+For a [command struct](#command-structs), write `console.Register("command", console.LongRunning())` on the method set.
 
-If a long-running command keeps state in memory that needs periodic upkeep, such as counters you flush to the database, you may enable your application's [ticks](tasks.md#ticks) for that command by adding `with_ticks` (for example, `#[command("feeds:watch", long_running, with_ticks)]`). Inside those ticks, the process host is `Host::Command("feeds:watch")`, and any tick marked with `run_on_shutdown` runs one final time when the command exits.
+If a long-running command keeps state in memory that needs periodic upkeep, such as counters you flush to the database, you may enable your application's [ticks](tasks.md#ticks) for that command by adding `WithTicks` (for example, `console.Register("feeds:watch", console.LongRunning(), console.WithTicks())`). Inside those ticks, the process host is `console.HostCommand("feeds:watch")`, and any tick defined with `RunOnShutdown` runs one final time when the command exits.
 
 <a name="background-work"></a>
 ## Background work
 
-Console commands and [scheduled callbacks](scheduling.md) can start [background work](tasks.md#managed-background-work) with `task::background` or `event::dispatch_background`, like HTTP handlers do. When the command returns, Laravel waits for in-flight background work to finish before exiting. For example, this command announces a post to a webhook in the background:
+Console commands and [scheduled callbacks](scheduling.md) can start [background work](tasks.md#managed-background-work) with `foundation.Background` or `event.DispatchBackground`, like HTTP handlers do. When the command returns, Laravel waits for in-flight background work to finish before exiting. For example, this command announces a post to a webhook in the background:
 
-```rust
-use laravel::console::{Console, command};
-use laravel::http::client;
-use laravel::task;
-use serde_json::json;
+```go
+import (
+    "context"
+    "fmt"
+    "github.com/deonthomasgy/laravel-go/framework/console"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-use crate::models::Post;
+// AnnouncePost announces a published post to the newsletter service.
+type AnnouncePost struct {
+    ID int64 `arg:"id"`
+}
 
-/// Announce a published post to the newsletter service.
-#[command("posts:announce")]
-pub async fn announce_post(id: i64, console: &mut Console) -> laravel::Result<()> {
-    let post = Post::find_or_fail(id).await?;
-    let title = post.title.clone();
+func (c *AnnouncePost) Handle(ctx context.Context, console *console.Console) error {
+    post, err := models.Post().FindOrFail(ctx, c.ID)
+    if err != nil {
+        return err
+    }
+    title := post.Title
 
-    task::background(async move {
-        client::post("https://example.com/webhooks/announcements")
-            .json(json!({ "post_id": post.id, "title": post.title }))
-            .ensure_successful()
-            .await?;
+    foundation.Background(ctx, func(ctx context.Context) error {
+        return client.Post("https://example.com/webhooks/announcements").
+            JSON(map[string]any{ "post_id": post.ID, "title": post.Title }).
+            EnsureSuccessful(ctx)
+    })
 
-        Ok(())
-    })?;
+    console.Success(fmt.Sprintf("Announcing `%s`.", title))
 
-    console.success(format!("Announcing `{title}`."));
-
-    Ok(())
+    return nil
 }
 ```
 
-Laravel waits up to `SERVER_SHUTDOWN_TIMEOUT` (20 seconds by default), and Ctrl+C or `SIGTERM` cuts the wait short. Background task failures are sent to your [error handler](errors.md#reporting-errors) without changing the command's exit status.
+Laravel waits up to `foundation.ServerShutdownTimeout` (20 seconds by default), and Ctrl+C or `SIGTERM` cuts the wait short. Background task failures are sent to your [error handler](errors.md#reporting-errors) without changing the command's exit status.
 
 <a name="testing-commands"></a>
 ## Testing commands
 
 To test a command, pass the command string (the part after `laravel`) to `app.command`:
 
-```rust
-use laravel::model::create;
-use laravel::testing::prelude::*;
+```go
+import (
+    "testing"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/app/models"
+)
 
-use app::models::{Post, User};
+func TestItPublishesAPost(t *testing.T) {
+    app := foundation.New(t)
 
-#[laravel::test]
-async fn it_publishes_a_post(app: Application) -> laravel::Result<()> {
-    let user = create!(User {
-        name: "Taylor",
-        email: "taylor@laravel.com",
-        password: "password",
-    })
-    .await?;
+    user := models.User{
+        Name: "Taylor",
+        Email: "taylor@laravel.com",
+        Password: "password",
+    }.Create(ctx)
 
-    let post = create!(Post {
-        title: "My first post",
-        user: &user,
-    })
-    .await?;
+    post := models.Post{
+        Title: "My first post",
+        UserID: user.ID,
+    }.Create(ctx)
 
-    app.command(&format!("posts:publish {}", post.id))
-        .await
-        .assert_successful()
-        .assert_error_output_contains("published.");
-
-    Ok(())
+    app.Command(fmt.Sprintf("posts:publish %d", post.ID)).
+        AssertSuccessful().
+        AssertErrorOutputContains("published.")
 }
 ```
 
-The command executes in the test's process, and the returned assertion helper captures stdout and stderr separately. `line` and `table` output go to stdout (`assert_output_contains`), while status messages, notes, and progress go to stderr (`assert_error_output_contains`). Use `assert_output_missing`, `assert_error_output_missing`, and `assert_no_output` to check absent output, and `assert_exit_code` or `assert_failed` to verify exit codes.
+The command executes in the test's process, and the returned assertion helper captures stdout and stderr separately. `line` and `table` output go to stdout (`AssertOutputContains`), while status messages, notes, and progress go to stderr (`AssertErrorOutputContains`). Use `AssertOutputMissing`, `AssertErrorOutputMissing`, and `AssertNoOutput` to check absent output, and `AssertExitCode` or `AssertFailed` to verify exit codes.
 
-`app.command` splits the string using shell-like quoting without invoking a shell. To pass exact argument strings directly, use `app.command_args(["posts:publish", "42", "--force"])`.
+`app.command` splits the string using shell-like quoting without invoking a shell. To pass exact argument strings directly, use `app.CommandArgs("posts:publish", "42", "--force")`.
 
 To test interactive prompts, script the answers in the order the command asks them before awaiting:
 
-```rust
-#[laravel::test]
-async fn it_creates_a_user(app: Application) {
-    app.command("user:create")
-        .expects_question("What is the user's name?", "Taylor")
-        .expects_question("What is their email address?", "taylor@laravel.com")
-        .expects_password("Choose a password", "secret-password")
-        .expects_confirmation("Create the user?", true)
-        .await
-        .assert_successful();
+```go
+func TestItCreatesAUser(t *testing.T) {
+    app := foundation.New(t)
+
+    app.Command("user:create").
+        ExpectsQuestion("What is the user's name?", "Taylor").
+        ExpectsQuestion("What is their email address?", "taylor@laravel.com").
+        ExpectsPassword("Choose a password", "secret-password").
+        ExpectsConfirmation("Create the user?", true).
+        AssertSuccessful()
 }
 ```
 
-Use `expects_choice` and `expects_multiselect` for menus, passing the underlying choice values such as `Environment::Staging`. Once you script any answer, you must script every prompt the command asks; the test fails on an unused expectation, an unexpected prompt, or an answer rejected by validation. Without scripted answers, each prompt uses its default.
+Use `ExpectsChoice` and `ExpectsMultiselect` for menus, passing the underlying choice values such as `EnvironmentStaging`. Once you script any answer, you must script every prompt the command asks; the test fails on an unused expectation, an unexpected prompt, or an answer rejected by validation. Without scripted answers, each prompt uses its default.
 
-To test signal traps, send a simulated signal with `sends_signal`:
+To test signal traps, send a simulated signal with `SendsSignal`:
 
-```rust
-use laravel::console::Signal;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/console"
 
-app.command("posts:prune")
-    .sends_signal(Signal::Interrupt)
-    .await
-    .assert_successful();
+app.Command("posts:prune").
+    SendsSignal(console.SignalInterrupt).
+    AssertSuccessful()
 ```
 
 Tests do not wait for a command's [background work](#background-work).

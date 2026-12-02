@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # HTTP Client
 
@@ -32,24 +32,24 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel provides an expressive HTTP client built on [reqwest](https://docs.rs/reqwest) for making outgoing requests to external APIs and web services. It comes with sensible timeouts, configurable retries, and first-class error handling, and lets you fake outgoing responses in tests so your suite never touches the network.
+Laravel provides an expressive HTTP client built on [net/http](https://pkg.go.dev/net/http) for making outgoing requests to external APIs and web services. It comes with sensible timeouts, configurable retries, and first-class error handling, and lets you fake outgoing responses in tests so your suite never touches the network.
 
-All client functions and types live in the `laravel::http::client` module.
+All client functions and types live in the `github.com/deonthomasgy/laravel-go/framework/http/client` module.
 
 <a name="making-requests"></a>
 ## Making requests
 
 Start a request with `get`, `post`, `put`, `patch`, `delete`, or `head`, chain any options, and await it:
 
-```rust
-use laravel::http::client;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-let response = client::get("https://example.com/users").await?;
+response, err := client.Get("https://example.com/users")
 ```
 
 Awaiting sends the request and reads the entire response body. HTTP error statuses such as `404` or `500` still return `Ok(response)`; `?` fails only when the request could not be sent or timed out. To turn non-2xx statuses into errors automatically, see [error handling](#error-handling).
 
-You may send requests from handlers, console commands, queued jobs, and listeners. Inside tasks you spawn yourself, use [`laravel::task::spawn`](tasks.md#spawned-tasks) rather than `tokio::spawn` so the task inherits your application's HTTP client context.
+You may send requests from handlers, console commands, queued jobs, and listeners. Inside tasks you spawn yourself, use [`go func() { work() }()`](tasks.md#spawned-tasks) rather than `go func() { work() }()` so the task inherits your application's HTTP client context.
 
 <a name="responses"></a>
 ### Responses
@@ -62,97 +62,87 @@ You may send requests from handlers, console commands, queued jobs, and listener
 | `successful()` | `true` for 2xx status codes. |
 | `redirect()` | `true` for 3xx status codes. |
 | `failed()` | `true` for 4xx or 5xx status codes. |
-| `client_error()`, `server_error()` | `true` for 4xx or 5xx status codes respectively. |
-| `header("x-name")` | The header value as `Option<&str>`. |
+| `IsClientError()`, `IsServerError()` | `true` for 4xx or 5xx status codes respectively. |
+| `header("x-name")` | The header value as `*string`. |
 | `headers()` | All response headers as `&HeaderMap`. |
 | `url()` | The final URL after following redirects. |
-| `bytes()`, `text()` | The response body as `&Bytes` or `&str`. |
-| `json::<T>()` | The body deserialized from JSON as `Result<T, Error>`. |
+| `bytes()`, `text()` | The response body as `&Bytes` or `string`. |
+| `JSON(&v)` | The body deserialized from JSON as `(T, error)`. |
 
-Because the body is already buffered when the request resolves, `json()` and `text()` are synchronous. Decode JSON into your own struct or into `serde_json::Value` when you only need a few fields:
+Because the body is already buffered when the request resolves, `json()` and `text()` are synchronous. Decode JSON into your own struct or into `map[string]any` when you only need a few fields:
 
-```rust
-use laravel::http::client;
-use serde::Deserialize;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-#[derive(Deserialize)]
-pub struct GitHubUser {
-    pub login: String,
-    pub name: String,
+type GitHubUser struct {
+	Login string `json:"login"`
+	Name  string `json:"name"`
 }
 
-let user: GitHubUser = client::get("https://api.github.com/users/taylorotwell")
-    .await?
-    .json()?;
+func Example(ctx context.Context) error {
+	var user GitHubUser
+	if err := client.Get(ctx, "https://api.github.com/users/taylorotwell").UnmarshalJSON(&user); err != nil {
+		return err
+	}
 
-let raw: serde_json::Value = client::get("https://api.github.com/users/taylorotwell")
-    .await?
-    .json()?;
-
-let name = &raw["name"];
+	var raw map[string]any
+	if err := client.Get(ctx, "https://api.github.com/users/taylorotwell").UnmarshalJSON(&raw); err != nil {
+		return err
+	}
+	_ = raw["name"]
+	return nil
+}
 ```
 
 <a name="request-data"></a>
 ### Request data
 
-Use `json` to send any `Serialize` value as a JSON request body:
+Use `json` to send any `json.Marshaler` value as a JSON request body:
 
-```rust
-use laravel::http::client;
-use serde_json::json;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-client::post("https://example.com/users")
-    .json(json!({ "name": "Steve", "role": "Network Administrator" }))
-    .await?;
+client.Post("https://example.com/users").
+    JSON(map[string]any{ "name": "Steve", "role": "Network Administrator" })
 ```
 
-Use `query` to append query string parameters from key-value pairs, a `json!` object, or a `Serialize` struct (omitting `None` fields automatically):
+Use `query` to append query string parameters from key-value pairs, a `json!` object, or a `json.Marshaler` struct (omitting `nil` fields automatically):
 
-```rust
-use laravel::http::client;
-use serde::Serialize;
-use serde_json::json;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-client::get("https://example.com/users")
-    .query([("name", "Taylor"), ("role", "admin")])
-    .await?;
-
-client::get("https://example.com/users")
-    .query(json!({ "name": "Taylor", "page": 2 }))
-    .await?;
-
-#[derive(Serialize)]
-struct Search {
-    q: String,
-    page: u32,
-    sort: Option<String>,
+type Search struct {
+	Q    string  `json:"q"`
+	Page uint32  `json:"page"`
+	Sort *string `json:"sort"`
 }
 
-client::get("https://example.com/search")
-    .query(Search {
-        q: "laravel".into(),
-        page: 2,
-        sort: None,
-    })
-    .await?;
+func Example(ctx context.Context) {
+	client.Get(ctx, "https://example.com/users",
+		client.WithQuery(map[string]string{"name": "Taylor", "role": "admin"}),
+	)
+	client.Get(ctx, "https://example.com/users",
+		client.WithQuery(map[string]any{"name": "Taylor", "page": 2}),
+	)
+	client.Get(ctx, "https://example.com/search",
+		client.WithQuery(Search{Q: "laravel", Page: 2, Sort: nil}),
+	)
+}
 ```
 
-Because Go arrays require uniform element types, use `json!` or a `Serialize` struct when mixing value types, or chain multiple `.query(..)` calls.
+Because Go arrays require uniform element types, use `json!` or a `json.Marshaler` struct when mixing value types, or chain multiple `.query(..)` calls.
 
-Use `form` to send URL-encoded form bodies, `body` to send a raw body with an explicit content type, or `body_file` to stream a file directly from disk without buffering it in memory:
+Use `form` to send URL-encoded form bodies, `body` to send a raw body with an explicit content type, or `BodyFile` to stream a file directly from disk without buffering it in memory:
 
-```rust
-client::post("https://example.com/users")
-    .form([("name", "Sara"), ("role", "Privacy Consultant")])
-    .await?;
+```go
+client.Post("https://example.com/users").
+    Form(map[string]string{ "name": "Sara", "role": "Privacy Consultant" })
 
-client::put("https://example.com/notes/1")
-    .body("Remember the milk.", "text/plain")
-    .await?;
+client.Put("https://example.com/notes/1").
+    Body("Remember the milk.", "text/plain")
 
-client::put("https://example.com/backups/latest")
-    .body_file("storage/app/backup.zip", "application/zip")
-    .await?;
+client.Put("https://example.com/backups/latest").
+    BodyFile("storage/app/backup.zip", "application/zip")
 ```
 
 <a name="attaching-files"></a>
@@ -160,42 +150,50 @@ client::put("https://example.com/backups/latest")
 
 Send multipart file uploads with `attach`, passing the form field name and an `Attachment`. Any `form` fields are included alongside the attached files:
 
-```rust
-use laravel::http::client::{self, Attachment};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-client::post("https://example.com/reports")
-    .attach("report", Attachment::from_path("storage/app/reports/q3.pdf"))
-    .form([("quarter", "Q3")])
-    .await?;
+client.Post("https://example.com/reports").
+    Attach("report", client.NewAttachment().FromPath("storage/app/reports/q3.pdf")).
+    Form(map[string]string{ "quarter": "Q3" })
 ```
 
-`Attachment::from_path` streams a file from disk, resolving relative paths against your application's base path. `Attachment::from_data(bytes, "avatar.png")` sends in-memory bytes under the given filename. Content types are inferred from the filename unless you override the filename or MIME type using `named` and `mime`:
+`client.NewAttachment().FromPath` streams a file from disk, resolving relative paths against your application's base path. `client.NewAttachment().FromData(bytes, "avatar.png")` sends in-memory bytes under the given filename. Content types are inferred from the filename unless you override the filename or MIME type using `named` and `mime`:
 
-```rust
-Attachment::from_path("storage/app/exports/1234.tmp")
-    .named("export.csv")
-    .mime("text/csv")
+```go
+client.NewAttachment().
+    FromPath("storage/app/exports/1234.tmp").
+    Named("export.csv").
+    Mime("text/csv")
 ```
 
 You can also forward an incoming `UploadedFile` directly from a handler:
 
-```rust
-use laravel::http::{UploadedFile, client};
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-#[laravel::input]
-#[validate(authenticated)]
-pub struct StorePhoto {
-    #[validate(required, image)]
-    photo: UploadedFile,
+type StorePhoto struct {
+    Photo httpx.UploadedFile `validate:"required,image"`
 }
 
-pub async fn store(Valid(form): Valid<StorePhoto>) -> laravel::Result<Redirect> {
-    client::post("https://storage.example.com/photos")
-        .attach("photo", &form.photo)
-        .await?;
+func Store(request *httpx.Request) *httpx.Response {
+    var form StorePhoto
+    if err := request.Validate(&form); err != nil {
+        return httpx.Redirect().Back()
+    }
 
-    Ok(Redirect::back())
+    _, err := client.Post("https://storage.example.com/photos").
+        Attach("photo", form.Photo).
+        Send()
+
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
+
+    return httpx.Redirect().Back()
 }
 ```
 
@@ -206,25 +204,22 @@ Forward uploaded files inside the request handler itself rather than in a queued
 
 Add individual headers with `header` or multiple headers at once with `headers`. Setting a header replaces any earlier header of the same name:
 
-```rust
-use laravel::http::client;
-use serde_json::json;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-client::post("https://example.com/users")
-    .headers([("x-tenant", "acme"), ("x-locale", "en")])
-    .header("idempotency-key", "user-1234")
-    .json(json!({ "name": "Taylor" }))
-    .await?;
+client.Post("https://example.com/users").
+    Headers(map[string]string{ "x-tenant": "acme", "x-locale": "en" }).
+    Header("idempotency-key", "user-1234").
+    JSON(map[string]any{ "name": "Taylor" })
 ```
 
-Set the `Accept` header using `accept` or the `accept_json` shorthand:
+Set the `Accept` header using `accept` or the `AcceptJSON` shorthand:
 
-```rust
-client::get("https://example.com/users").accept_json().await?;
+```go
+client.Get("https://example.com/users").AcceptJSON()
 
-client::get("https://example.com/reports/monthly")
-    .accept("text/csv")
-    .await?;
+client.Get("https://example.com/reports/monthly").
+    Accept("text/csv")
 ```
 
 <a name="authentication"></a>
@@ -232,59 +227,61 @@ client::get("https://example.com/reports/monthly")
 
 You may authenticate outgoing requests using bearer tokens or HTTP basic authentication. To attach a bearer token to the request's `Authorization` header (`Authorization: Bearer <token>`), use the `token` method:
 
-```rust
-use laravel::http::client;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-let response = client::get("https://api.github.com/user")
-    .token("your-token")
-    .await?;
+response, err := client.Get("https://api.github.com/user").
+    Token("your-token")
 ```
 
-You may specify HTTP basic authentication credentials using the `basic_auth` method, which Base64-encodes the username and password into an `Authorization: Basic` header:
+You may specify HTTP basic authentication credentials using the `BasicAuth` method, which Base64-encodes the username and password into an `Authorization: Basic` header:
 
-```rust
-use laravel::http::client;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-let response = client::get("https://example.com/user")
-    .basic_auth("taylor@laravel.com", "secret")
-    .await?;
+response, err := client.Get("https://example.com/user").
+    BasicAuth("taylor@laravel.com", "secret")
 ```
 
 For APIs that expect a custom authentication scheme or an API key header, pass the header directly with `header`:
 
-```rust
-use laravel::http::client;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-let response = client::get("https://api.example.com/events")
-    .header("x-api-key", "your-api-key")
-    .await?;
+response, err := client.Get("https://api.example.com/events").
+    Header("x-api-key", "your-api-key")
 ```
 
 In production applications, keep API keys and tokens out of your source code by storing them in a [custom config section](configuration.md#your-own-config-sections) and injecting that section into your handler or service:
 
-```rust
-// src/config/services.rs
-use laravel::config::Section;
+```go
+// config/services.go
+package config
 
-#[derive(Clone, Section)]
-pub struct GitHub {
-    #[env("GITHUB_TOKEN", required)]
-    pub token: String,
+type GitHub struct {
+    Token string `env:"GITHUB_TOKEN,required"`
 }
 ```
 
-```rust
-use laravel::config::Section;
-use laravel::http::client;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+    "github.com/deonthomasgy/laravel-go/framework/config"
+)
 
-use crate::config::services::GitHub;
+func Show(request *httpx.Request, conf *config.Config) *httpx.Response {
+    var github GitHub
+    conf.Section(&github)
 
-pub async fn show(github: Section<GitHub>) -> laravel::Result<String> {
-    let response = client::get("https://api.github.com/user")
-        .token(&github.token)
-        .await?;
+    response, err := client.Get("https://api.github.com/user").
+        Token(github.Token)
 
-    Ok(response.text().into_owned())
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
+
+    return httpx.Text(response.String())
 }
 ```
 
@@ -293,116 +290,123 @@ Laravel automatically marks `Authorization`, `Proxy-Authorization`, and `Cookie`
 <a name="base-urls-and-reusable-requests"></a>
 ### Base URLs and reusable requests
 
-When calling the same API from multiple places, build a reusable `PendingRequest` template with `client::base_url`. Configure shared headers, tokens, and error handling once, then call `get`, `post`, and other verb methods with relative paths:
+When calling the same API from multiple places, build a reusable `PendingRequest` template with `client.BaseURL`. Configure shared headers, tokens, and error handling once, then call `get`, `post`, and other verb methods with relative paths:
 
-```rust
-use laravel::config::Section;
-use laravel::http::client::{self, PendingRequest};
-use laravel::prelude::*;
-use serde_json::json;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-use crate::config::services::GitHub;
-
-fn github(config: &GitHub) -> PendingRequest {
-    client::base_url("https://api.github.com")
-        .token(&config.token)
-        .accept_json()
-        .ensure_successful()
+func github(conf GitHub) *client.PendingRequest {
+    return client.BaseURL("https://api.github.com").
+        Token(conf.Token).
+        AcceptJSON().
+        EnsureSuccessful()
 }
 
-pub async fn show(config: Section<GitHub>) -> laravel::Result<Json<serde_json::Value>> {
-    let github = github(&config);
+func Show(request *httpx.Request) *httpx.Response {
+    var conf GitHub
+    request.Config().Section(&conf)
+    gh := github(conf)
 
-    let user: serde_json::Value = github.get("/user").await?.json()?;
+    var user any
+    gh.Get("/user").JSON(&user)
 
-    let repositories: serde_json::Value = github
-        .get("/user/repos")
-        .query([("per_page", 100)])
-        .await?
-        .json()?;
+    var repositories any
+    gh.Get("/user/repos").
+        Query(map[string]any{ "per_page": 100 }).
+        JSON(&repositories)
 
-    Ok(Json(json!({ "user": user, "repositories": repositories })))
+    return httpx.JSON(map[string]any{
+        "user": user,
+        "repositories": repositories,
+    })
 }
 ```
 
 <a name="url-parameters"></a>
 ### URL parameters
 
-Avoid interpolating user input into URLs with `format!`, since values like `../admin` can alter the target path. Instead, use `{name}` placeholders and pass values via `url_parameters`, which percent-encodes each parameter as a single path segment:
+Avoid interpolating user input into URLs with `format!`, since values like `../admin` can alter the target path. Instead, use `{name}` placeholders and pass values via `URLParameters`, which percent-encodes each parameter as a single path segment:
 
-```rust
-use laravel::http::client;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-client::get("https://api.github.com/repos/{owner}/{repo}")
-    .url_parameters([("owner", "laravel"), ("repo", "framework")])
-    .await?;
+client.Get("https://api.github.com/repos/{owner}/{repo}").
+    URLParameters(map[string]string{ "owner": "laravel", "repo": "framework" })
 ```
 
-`url_parameters` accepts pairs or a `Serialize` struct like `query`. Use `{+name}` to expand a parameter without path-segment encoding, such as a full base URL.
+`URLParameters` accepts pairs or a `json.Marshaler` struct like `query`. Use `{+name}` to expand a parameter without path-segment encoding, such as a full base URL.
 
 <a name="timeouts"></a>
 ### Timeouts
 
 By default, requests wait up to 30 seconds for the full response and 10 seconds to establish a connection. Override the limit on a single request with `timeout`:
 
-```rust
-use laravel::http::client;
-use laravel::prelude::*;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-client::get("https://example.com").timeout(3.seconds()).await?;
+client.Get("https://example.com").Timeout(3 * time.Second)
 ```
 
-A timed-out request returns `Error::Connection` where `error.is_timeout()` is `true`. To change defaults application-wide, [configure the client](#configuring-the-client).
+A timed-out request returns `client.ErrConnection` where `err.IsTimeout()` is `true`. To change defaults application-wide, [configure the client](#configuring-the-client).
 
 <a name="retries"></a>
 ### Retries
 
-If you would like the HTTP client to automatically retry a request when a connection or non-2xx error occurs, use the `retry` method. Pass the maximum number of attempts along with either a fixed delay or a `Backoff::exponential` delay between attempts:
+If you would like the HTTP client to automatically retry a request when a connection or non-2xx error occurs, use the `retry` method. Pass the maximum number of attempts along with either a fixed delay or a `client.BackoffExponential` delay between attempts:
 
-```rust
-use laravel::http::client::{self, Backoff};
-use laravel::prelude::*;
-use serde_json::json;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-client::post("https://example.com/webhooks")
-    .json(json!({ "event": "order.shipped" }))
-    .retry(3, 100.milliseconds())
-    .await?;
+client.Post("https://example.com/webhooks").
+    JSON(map[string]any{ "event": "order.shipped" }).
+    Retry(3, 100 * time.Millisecond)
 
-client::get("https://example.com")
-    .retry(5, Backoff::exponential(100.milliseconds())) // 100ms, 200ms, 400ms, 800ms
-    .await?;
+client.Get("https://example.com").
+    Retry(5, client.BackoffExponential(100 * time.Millisecond))
 ```
 
 If every attempt fails, the client returns the final attempt's error.
 
-When a `429` or `503` response includes a `Retry-After` header (either seconds or an HTTP date), Laravel waits at least that long before retrying, provided the wait fits within the request's [timeout](#timeouts) or `total_timeout`. If the requested delay exceeds the remaining budget, the client stops retrying immediately and returns the error so you can handle it or re-queue the work.
+When a `429` or `503` response includes a `Retry-After` header (either seconds or an HTTP date), Laravel waits at least that long before retrying, provided the wait fits within the request's [timeout](#timeouts) or `TotalTimeout`. If the requested delay exceeds the remaining budget, the client stops retrying immediately and returns the error so you can handle it or re-queue the work.
 
-Because each attempt uses its own [timeout](#timeouts), multiple retries can exceed your handler's latency budget. Use `total_timeout` to cap the combined duration of all attempts and backoff delays:
+Because each attempt uses its own [timeout](#timeouts), multiple retries can exceed your handler's latency budget. Use `TotalTimeout` to cap the combined duration of all attempts and backoff delays:
 
-```rust
-use laravel::http::client::{self, Backoff};
-use laravel::prelude::*;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-client::get("https://api.github.com/users/taylorotwell")
-    .timeout(2.seconds())
-    .retry(5, Backoff::exponential(200.milliseconds()))
-    .total_timeout(5.seconds())
-    .await?;
+client.Get("https://api.github.com/users/taylorotwell").
+    Timeout(2 * time.Second).
+    Retry(5, client.BackoffExponential(200 * time.Millisecond)).
+    TotalTimeout(5 * time.Second)
 ```
 
-With `total_timeout(5.seconds())`, a 3-second `Retry-After` is honored when 3 seconds remain even though each individual attempt is capped at 2 seconds, while a 24-hour `Retry-After` fails immediately.
+With `TotalTimeout(5 * time.Second)`, a 3-second `Retry-After` is honored when 3 seconds remain even though each individual attempt is capped at 2 seconds, while a 24-hour `Retry-After` fails immediately.
 
-To retry only specific errors, pass a predicate to `retry_when` (attempts are 1-indexed):
+To retry only specific errors, pass a predicate to `RetryWhen` (attempts are 1-indexed):
 
-```rust
-use laravel::http::client::{self, Error};
-use laravel::prelude::*;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-client::get("https://example.com")
-    .retry(3, 100.milliseconds())
-    .retry_when(|error, _attempt| matches!(error, Error::Connection(_)))
-    .await?;
+client.Get("https://example.com").
+    Retry(3, 100 * time.Millisecond).
+    RetryWhen(func(err error, attempt int) bool {
+        return client.IsConnectionError(err)
+    })
 ```
 
 > [!WARNING]
@@ -411,51 +415,54 @@ client::get("https://example.com")
 <a name="error-handling"></a>
 ### Error handling
 
-By default, 4xx and 5xx responses return `Ok(response)`. Call `ensure_successful` to convert any non-2xx status into `Error::Status`:
+By default, 4xx and 5xx responses return `Ok(response)`. Call `EnsureSuccessful` to convert any non-2xx status into `client.ErrStatus`:
 
-```rust
-use laravel::http::client;
+```go
+import "context"
 
-let user: serde_json::Value = client::get("https://api.github.com/users/taylorotwell")
-    .ensure_successful()
-    .await?
-    .json()?;
-```
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
+func Example(ctx context.Context) any {
+var user any
+err := client.Get(ctx, "https://api.github.com/users/taylorotwell", client.EnsureSuccessful()).UnmarshalJSON(&user)
 
-You may also call `response.ensure_successful()?` after inspecting a response.
-
-`client::Error` classifies failures into four variants:
-
-| Variant | Cause |
-| --- | --- |
-| `Error::Connection` | No response arrived (unreachable host, TLS failure, or timeout). |
-| `Error::Status` | Non-2xx status returned with `ensure_successful` or `retry`. Call `error.response()` to inspect it. |
-| `Error::Decode` | `json()` could not deserialize the body into the target type. |
-| `Error::Invalid` | Request could not be constructed (invalid URL or header). |
-
-Match on `client::Error` to handle specific failure cases:
-
-```rust
-use laravel::http::client::{self, Error};
-
-let request = client::get("https://api.github.com/users/taylorotwell")
-    .ensure_successful();
-
-match request.await {
-    Ok(response) => {
-        // ...
-    }
-    Err(Error::Connection(error)) if error.is_timeout() => {
-        // ...
-    }
-    Err(Error::Status(response)) if response.status() == 404 => {
-        // ...
-    }
-    Err(error) => return Err(error.into()),
+return nil
 }
 ```
 
-When converted via `?` into `laravel::Error` and returned from a handler, Laravel [reports](errors.md) the failure and responds with `500`, logging the URL and beginning of the response body:
+You may also call `resp.EnsureSuccessful()` after inspecting a response.
+
+`error` classifies failures into four variants:
+
+| Variant | Cause |
+| --- | --- |
+| `client.ErrConnection` | No response arrived (unreachable host, TLS failure, or timeout). |
+| `client.ErrStatus` | Non-2xx status returned with `EnsureSuccessful` or `retry`. Call `error.response()` to inspect it. |
+| `client.ErrDecode` | `json()` could not deserialize the body into the target type. |
+| `client.ErrInvalid` | Request could not be constructed (invalid URL or header). |
+
+Match on `error` to handle specific failure cases:
+
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
+
+resp, err := client.Get("https://api.github.com/users/taylorotwell").
+    EnsureSuccessful().
+    Send()
+
+if err != nil {
+    if client.IsTimeout(err) {
+        // ...
+    } else if client.IsStatusError(err) && resp.Status() == 404 {
+        // ...
+    } else {
+        return err
+    }
+} else {
+    // ...
+}
+```
+
+When converted via `?` into `error` and returned from a handler, Laravel [reports](errors.md) the failure and responds with `500`, logging the URL and beginning of the response body:
 
 ```text
 the HTTP request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}
@@ -464,33 +471,51 @@ the HTTP request to https://api.example.com/users returned 404 Not Found: {"mess
 <a name="concurrent-requests"></a>
 ## Concurrent requests
 
-When you need responses from multiple independent endpoints, send them concurrently with [`task::try_join!`](tasks.md#concurrent-operations) by calling `.send()` to obtain each request's future:
+When you need responses from multiple independent endpoints, send them concurrently with [`errgroup.Group`](tasks.md#concurrent-operations) by calling `.send()` to obtain each request's future:
 
-```rust
-use laravel::http::client;
-use laravel::task;
+```go
+import "context"
 
-let (repository, release) = task::try_join!(
-    client::get("https://api.github.com/repos/laravel/framework").send(),
-    client::get("https://api.github.com/repos/laravel/framework/releases/latest").send(),
-)?;
+import (
+
+    "golang.org/x/sync/errgroup"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
+func Example(ctx context.Context) any {
+g, ctx := errgroup.WithContext(ctx)
+var repository, release *client.Response
+
+g.Go(func() (err error) {
+    repository, err = client.Get(ctx, "https://api.github.com/repos/laravel/framework")
+    return
+})
+
+g.Go(func() (err error) {
+    release, err = client.Get(ctx, "https://api.github.com/repos/laravel/framework/releases/latest")
+    return
+})
+
+err := g.Wait()
+
+return nil
+}
 ```
 
 To bound concurrency across many requests, wrap them in a stream with `.buffered(limit)`, which preserves input order:
 
-```rust
-use laravel::http::client;
-use laravel::stream::{self, StreamExt};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-let responses: Vec<_> = stream::iter(["laravel", "symfony", "rust-lang"])
-    .map(|org| {
-        client::get("https://api.github.com/orgs/{org}")
-            .url_parameters([("org", org)])
-            .send()
-    })
-    .buffered(5)
-    .collect()
-    .await;
+orgs := []string{"laravel", "symfony", "go-lang"}
+responses := make([]*client.Response, len(orgs))
+
+// Using a simple worker pool or parallel loop
+client.Pool(5).Map(orgs, func(org string) *client.Response {
+    resp, _ := client.Get(ctx, "https://api.github.com/orgs/{org}",
+        client.WithParams(map[string]string{ "org": org }),
+    )
+    return resp
+})
 ```
 
 <a name="streaming-responses"></a>
@@ -500,38 +525,37 @@ For large downloads or streaming APIs (such as AI chat completions), call `strea
 
 Call `chunks()` to iterate over the response body one chunk of bytes at a time:
 
-```rust
-use laravel::http::client;
-use laravel::stream::TryStreamExt;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/http/client"
 
-let mut chunks = client::get("https://example.com/exports/orders.csv")
-    .ensure_successful()
-    .stream()
-    .await?
-    .chunks();
+stream, err := client.Get("https://example.com/exports/orders.csv").
+    EnsureSuccessful().
+    Stream()
 
-while let Some(chunk) = chunks.try_next().await? {
-    // Process each chunk of bytes...
+defer stream.Close()
+for {
+    chunk, err := stream.Next()
+    if err != nil { break }
+    // Process chunk...
 }
 ```
 
 You can also pipe `chunks()` directly into [file storage](filesystem.md#streaming-large-files) without buffering the download in memory:
 
-```rust
-use laravel::http::client;
-use laravel::storage;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+    "github.com/deonthomasgy/laravel-go/framework/storage"
+)
 
-let response = client::get("https://example.com/exports/orders.csv")
-    .ensure_successful()
-    .stream()
-    .await?;
+stream, _ := client.Get("https://example.com/exports/orders.csv").
+    EnsureSuccessful().
+    Stream()
 
-storage::disk("local")?
-    .write_stream("exports/orders.csv", response.chunks())
-    .await?;
+storage.Disk("local").WriteStream("exports/orders.csv", stream)
 ```
 
-`StreamedResponse` exposes the same `status()`, `header()`, and status helpers as `Response`. Consume its body once using `chunks()` for raw bytes, `events()` for [server-sent events](#server-sent-events), or `into_response()` to buffer the remainder into a regular `Response`.
+`StreamedResponse` exposes the same `status()`, `header()`, and status helpers as `Response`. Consume its body once using `chunks()` for raw bytes, `events()` for [server-sent events](#server-sent-events), or `Response()` to buffer the remainder into a regular `Response`.
 
 While streaming, the request [timeout](#timeouts) applies per chunk read rather than to the entire stream, so active long-lived streams do not time out.
 
@@ -542,185 +566,168 @@ Many AI and realtime APIs stream responses as [server-sent events](https://devel
 
 For example, this handler proxies a streaming OpenAI completion to the browser as an [`EventStream`](responses.md#event-streams) response:
 
-```rust
-use laravel::config::Section;
-use laravel::http::client;
-use laravel::http::sse::EventStream;
-use laravel::stream::TryStreamExt;
-use serde_json::json;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+    "github.com/deonthomasgy/laravel-go/framework/http/sse"
+)
 
-use crate::config::services::OpenAi;
-
-pub async fn chat(openai: Section<OpenAi>) -> laravel::Result<EventStream> {
-    let mut events = client::post("https://api.openai.com/v1/chat/completions")
-        .token(&openai.key)
-        .json(json!({
+func Chat(request *httpx.Request) *httpx.Response {
+    events, _ := client.Post("https://api.openai.com/v1/chat/completions").
+        Token("key").
+        JSON(map[string]any{
             "model": "gpt-6.2-sol",
             "stream": true,
-            "messages": [{ "role": "user", "content": "Write a haiku about Rust." }],
-        }))
-        .ensure_successful()
-        .stream()
-        .await?
-        .events();
+            "messages": []any{map[string]string{"role": "user", "content": "Write a haiku about Go."}},
+        }).
+        EnsureSuccessful().
+        Stream()
 
-    Ok(EventStream::channel(async move |sender| {
-        while let Some(event) = events.try_next().await? {
-            if event.data() == "[DONE]" {
-                break;
-            }
+    return sse.Stream(func(sender *sse.Sender) error {
+        for {
+            event, err := events.NextEvent()
+            if err != nil || event.Data == "[DONE]" { break }
 
-            let delta: serde_json::Value = event.json()?;
-
-            if let Some(content) = delta["choices"][0]["delta"]["content"].as_str() {
-                sender.send(content).await?;
-            }
+            var delta any
+            event.JSON(&delta)
+            // Extract and send content...
+            sender.Send(delta)
         }
-
-        Ok(())
-    }))
+        return nil
+    })
 }
 ```
 
 <a name="configuring-the-client"></a>
 ## Configuring the client
 
-All top-level helpers in `laravel::http::client` (`client::get`, `client::post`, `client::base_url`, and so on) dispatch requests through a single shared `Client` managed by your application. Sharing one `Client` lets requests across your application reuse pooled TCP and TLS connections, default timeouts, and request hooks.
+All top-level helpers in `github.com/deonthomasgy/laravel-go/framework/http/client` (`client.Get`, `client.Post`, `client.BaseURL`, and so on) dispatch requests through a single shared `Client` managed by your application. Sharing one `Client` lets requests across your application reuse pooled TCP and TLS connections, default timeouts, and request hooks.
 
 Out of the box, the shared client uses the following defaults:
 
 | Setting | Default |
 | --- | --- |
 | `timeout` | 30 seconds |
-| `connect_timeout` | 10 seconds |
-| `user_agent` | `Laravel-Rust/<version>` |
+| `ConnectTimeout` | 10 seconds |
+| `UserAgent` | `Laravel-Go/<version>` |
 
-To customize these defaults across your entire application, construct a `Client` and register it with `app.instance` inside `.with_services` in `src/app.rs`:
+To customize these defaults across your entire application, construct a `Client` and register it with `app.instance` inside `.WithServices` in `app.go`:
 
-```rust
-use laravel::http::client::Client;
-use laravel::prelude::*;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-Application::configure()
-    .with_services(|app| {
-        app.instance(
-            Client::new()
-                .timeout(10.seconds())
-                .connect_timeout(5.seconds())
-                .user_agent("Acme/1.0")
-                .before_sending(|request| request.header("x-tenant", "acme"))
-                .after_response(|response| {
-                    tracing::debug!(status = %response.status(), "API response");
-                }),
-        );
-    })
+func Configure(app *foundation.Application) {
+    app.Instance(client.New().
+        Timeout(10 * time.Second).
+        ConnectTimeout(5 * time.Second).
+        UserAgent("Acme/1.0").
+        BeforeSending(func(req *client.Request) {
+            req.Header("x-tenant", "acme")
+        }).
+        AfterResponse(func(resp *client.Response) {
+            // log response
+        }),
+    )
+}
 ```
 
 Registering the client with `app.instance` (rather than a lazy `singleton`) ensures it is already available if other services send HTTP requests while your application boots.
 
-Lifecycle hooks let you inspect or transform every outgoing request and response passing through a client. `before_sending` hooks run in the order they were registered before each request is dispatched, and `after_response` hooks observe every response that comes back, including each retry attempt and faked responses in tests.
+Lifecycle hooks let you inspect or transform every outgoing request and response passing through a client. `BeforeSending` hooks run in the order they were registered before each request is dispatched, and `AfterResponse` hooks observe every response that comes back, including each retry attempt and faked responses in tests.
 
-If a `before_sending` hook should only apply to a specific API, inspect `request.url()` before modifying the request:
+If a `BeforeSending` hook should only apply to a specific API, inspect `request.url()` before modifying the request:
 
-```rust
-use laravel::http::client::Client;
-
-let client = Client::new().before_sending(|request| {
-    if request
-        .url()
-        .is_ok_and(|url| url.host_str() == Some("api.example.com"))
-    {
-        request.token("secret")
-    } else {
-        request
+```go
+client := client.New().BeforeSending(func(req *client.Request) {
+    if req.URL().Host == "api.example.com" {
+        req.Token("secret")
     }
-});
+})
 ```
 
 <a name="transport-options"></a>
 ### Transport options
 
-When you need to configure the underlying `reqwest` transport directly (such as adding custom CA certificates, configuring mutual TLS or an HTTP proxy, or changing the redirect policy), pass a closure to `configure_transport`. The closure receives reqwest's `ClientBuilder` and returns the configured builder.
+When you need to configure the underlying `net/http` transport directly (such as adding custom CA certificates, configuring mutual TLS or an HTTP proxy, or changing the redirect policy), pass a closure to `ConfigureTransport`. The closure receives net/http's `ClientBuilder` and returns the configured builder.
 
-Import reqwest types from `laravel::http::client::reqwest` so your code always matches the version of reqwest bundled with Laravel:
+Import net/http types from `net/http` so your code always matches the version of net/http bundled with Laravel:
 
-```rust
-use laravel::http::client::{Client, reqwest};
+```go
+import "net/http"
 
-let client = Client::new().configure_transport(|transport| {
-    transport.redirect(reqwest::redirect::Policy::none())
-});
+client := client.New().ConfigureTransport(func(transport *http.Transport) {
+    // configure transport
+})
 ```
 
-You may also call `configure_transport` on an individual request instead of the shared `Client`. Doing so creates an isolated connection pool for that request without affecting any other requests in your application.
+You may also call `ConfigureTransport` on an individual request instead of the shared `Client`. Doing so creates an isolated connection pool for that request without affecting any other requests in your application.
 
 <a name="dedicated-clients"></a>
 ### Dedicated clients
 
-Sometimes a single third-party integration needs its own `User-Agent`, stricter timeouts, custom TLS certificates, or a different redirect policy that you do not want applied to every outgoing request. In those cases, you can construct a dedicated `Client` and call `get`, `post`, `base_url`, and other request methods directly on it.
+Sometimes a single third-party integration needs its own `User-Agent`, stricter timeouts, custom TLS certificates, or a different redirect policy that you do not want applied to every outgoing request. In those cases, you can construct a dedicated `Client` and call `get`, `post`, `BaseURL`, and other request methods directly on it.
 
-Because each `Client` maintains its own connection pool, avoid constructing a new one inside every request handler. Instead, wrap the dedicated `Client` in a [service](container.md), register it once in `src/app.rs`, and inject it wherever it is needed:
+Because each `Client` maintains its own connection pool, avoid constructing a new one inside every request handler. Instead, wrap the dedicated `Client` in a [service](container.md), register it once in `app.go`, and inject it wherever it is needed:
 
-```rust
-// src/services/reports.rs
-use laravel::http::client::Client;
-use laravel::prelude::*;
+```go
+// services/reports.go
+package services
 
-pub struct ReportsClient {
-    http: Client,
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+)
+
+type ReportsClient struct {
+    http *client.Client
 }
 
-impl ReportsClient {
-    pub fn new() -> Self {
-        Self {
-            http: Client::new()
-                .timeout(60.seconds())
-                .user_agent("Acme Reports/1.0"),
-        }
-    }
-
-    pub async fn monthly(&self) -> laravel::Result<String> {
-        let response = self
-            .http
-            .get("https://reports.example.com/monthly")
-            .ensure_successful()
-            .await?;
-
-        Ok(response.text().into_owned())
+func NewReportsClient() *ReportsClient {
+    return &ReportsClient{
+        http: client.New().
+            Timeout(60 * time.Second).
+            UserAgent("Acme Reports/1.0"),
     }
 }
-```
 
-Register the service in `src/app.rs`, then resolve it in a handler with `Inject`:
+func (c *ReportsClient) Monthly() (string, error) {
+    resp, err := c.http.Get("https://reports.example.com/monthly").
+        EnsureSuccessful().
+        Send()
 
-```rust
-// src/app.rs
-use laravel::prelude::*;
-
-use crate::services::reports::ReportsClient;
-
-Application::configure()
-    .with_services(|app| {
-        app.instance(ReportsClient::new());
-    })
-```
-
-```rust
-use laravel::prelude::*;
-
-use crate::services::reports::ReportsClient;
-
-pub async fn show(reports: Inject<ReportsClient>) -> laravel::Result<String> {
-    reports.monthly().await
+    if err != nil { return "", err }
+    return resp.String(), nil
 }
 ```
 
-Even when requests are sent through a dedicated `Client`, `client::fake()` still intercepts them automatically in your [tests](#testing).
+Register the service in `app.go`, then resolve it in a handler with `Inject`:
+
+```go
+// app.go
+import "github.com/deonthomasgy/laravel-go/framework/foundation"
+
+func Configure(app *foundation.Application) {
+    app.Instance(services.NewReportsClient())
+}
+```
+
+```go
+func Show(reports *services.ReportsClient) (string, error) {
+    return reports.Monthly()
+}
+```
+
+Even when requests are sent through a dedicated `Client`, `client.Fake()` still intercepts them automatically in your [tests](#testing).
 
 <a name="logging"></a>
 ## Logging
 
-The HTTP client emits a `debug` log entry on the `laravel::http::client` target for every outgoing request, recording the method, URL, status, and `duration_ms` (or failure reason). Enable it with `LOG_LEVEL=info,laravel::http::client=debug`. Credentials and query strings are automatically stripped from logged URLs and error messages so API keys are never leaked.
+The HTTP client emits a `debug` log entry on the `github.com/deonthomasgy/laravel-go/framework/http/client` target for every outgoing request, recording the method, URL, status, and `time.Duration` (or failure reason). Enable it with `LOG_LEVEL=info`. Credentials and query strings are automatically stripped from logged URLs and error messages so API keys are never leaked.
 
 When [distributed tracing](tracing.md#traces-across-services) is enabled, each attempt of a request creates a span of its own and sends its own W3C `traceparent` header, so a retried request shows one span per attempt.
 
@@ -730,101 +737,84 @@ When [distributed tracing](tracing.md#traces-across-services) is enabled, each a
 <a name="faking-responses"></a>
 ### Faking responses
 
-Call `client::fake()` in your tests to intercept outgoing requests and return fake responses without touching the network. By default, every request receives an empty `200` response:
+Call `client.Fake()` in your tests to intercept outgoing requests and return fake responses without touching the network. By default, every request receives an empty `200` response:
 
-```rust
-use laravel::http::client;
-use laravel::testing::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/http/client"
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+)
 
-#[laravel::test]
-async fn shows_a_github_profile(app: Application) {
-    let http = client::fake();
+func TestShowsGithubProfile(t *testing.T) {
+    http := client.Fake()
 
-    app.get("/profile").await.assert_ok();
+    testing.Get("/profile").AssertStatus(200)
 
-    http.assert_sent_count(1);
+    http.AssertSentCount(1)
 }
 ```
 
 Keep the returned fake handle alive while exercising your application; dropping it restores live network requests. Each test's fake is isolated to its application, so concurrent tests never interfere.
 
-Pass URL patterns to `.with(..)` to return custom responses. Patterns match anywhere in the URL and support `*` wildcards, matching in registration order. Responses can be status codes, strings, JSON values, or `client::response()` builders:
+Pass URL patterns to `.with(..)` to return custom responses. Patterns match anywhere in the URL and support `*` wildcards, matching in registration order. Responses can be status codes, strings, JSON values, or `client.Response()` builders:
 
-```rust
-use serde_json::json;
-
-let http = client::fake()
-    .with(
-        "api.github.com/users/*",
-        json!({ "login": "taylorotwell", "name": "Taylor Otwell" }),
-    )
-    .with(
-        "api.stripe.com/*",
-        client::response()
-            .status(402)
-            .json(json!({ "error": "card_declined" })),
-    )
-    .with("example.com/health", 503)
-    .with("*", "Hello World");
+```go
+http := client.Fake().
+    With("api.github.com/users/*", map[string]any{ "login": "taylorotwell" }).
+    With("api.stripe.com/*", client.Response().
+        Status(402).
+        JSON(map[string]any{ "error": "card_declined" })).
+    With("example.com/health", 503).
+    With("*", "Hello World")
 ```
 
-Simulate network failures with `client::failed_connection()`, which returns `Error::Connection`:
+Simulate network failures with `client.FailedConnection()`, which returns `client.ErrConnection`:
 
-```rust
-let http = client::fake().with("api.github.com/*", client::failed_connection());
+```go
+http := client.Fake().With("api.github.com/*", client.FailedConnection())
 ```
 
 Faked requests still execute client hooks and retry logic, without sleeping between retries.
 
 > [!NOTE]
-> `client::fake()` intercepts requests sent through `laravel::http::client`. Third-party SDKs that create their own internal HTTP client bypass this fake.
+> `client.Fake()` intercepts requests sent through `github.com/deonthomasgy/laravel-go/framework/http/client`. Third-party SDKs that create their own internal HTTP client bypass this fake.
 
 <a name="response-sequences"></a>
 ### Response sequences
 
-Return a sequence of different responses for the same URL pattern using `client::sequence()`, which is useful for testing retries:
+Return a sequence of different responses for the same URL pattern using `client.Sequence()`, which is useful for testing retries:
 
-```rust
-use laravel::http::client;
-use serde_json::json;
-
-let http = client::fake().with(
-    "api.github.com/*",
-    client::sequence()
-        .push(client::failed_connection())
-        .push(503)
-        .push(json!({ "login": "taylorotwell" })),
-);
+```go
+http := client.Fake().With("api.github.com/*",
+    client.Sequence().
+        Push(client.FailedConnection()).
+        Push(503).
+        Push(map[string]any{ "login": "taylorotwell" }),
+)
 ```
 
-Once a sequence is exhausted, further requests fail with `Error::Invalid` unless you configure a fallback with `when_empty`. Like `push`, `when_empty` accepts any fake response value: a status code, string, JSON value, `client::response()` builder, `client::failed_connection()`, or a [callback closure](#fake-callbacks):
+Once a sequence is exhausted, further requests fail with `client.ErrInvalid` unless you configure a fallback with `WhenEmpty`. Like `push`, `WhenEmpty` accepts any fake response value: a status code, string, JSON value, `client.Response()` builder, `client.FailedConnection()`, or a [callback closure](#fake-callbacks):
 
-```rust
-let http = client::fake().with(
-    "api.github.com/*",
-    client::sequence().push("Hello World").when_empty(
-        client::response()
-            .status(404)
-            .json(json!({ "error": "not_found" })),
-    ),
-);
+```go
+http := client.Fake().With("api.github.com/*",
+    client.Sequence().
+        Push("Hello World").
+        WhenEmpty(client.Response().Status(404)),
+)
 ```
 
 <a name="fake-callbacks"></a>
 ### Fake callbacks
 
-When the fake response depends on the incoming request, pass a closure to `with`. The closure receives a `&Request` and may return any fake response value (a status code, string, JSON value, or `client::response()` builder):
+When the fake response depends on the incoming request, pass a closure to `with`. The closure receives a `&Request` and may return any fake response value (a status code, string, JSON value, or `client.Response()` builder):
 
-```rust
-use laravel::http::client::{self, Request};
-
-let http = client::fake().with("api.example.com/*", |request: &Request| {
-    if request.has_header("authorization", "Bearer secret") {
-        200
-    } else {
-        401
+```go
+http := client.Fake().With("api.example.com/*", func(req *client.Request) any {
+    if req.HasHeader("authorization", "Bearer secret") {
+        return 200
     }
-});
+    return 401
+})
 ```
 
 You can inspect any part of the outgoing request inside the callback using the same [`Request` methods](#inspecting-requests) available in assertions.
@@ -834,99 +824,88 @@ You can inspect any part of the outgoing request inside the callback using the s
 
 When code calls `stream()`, fake response bodies arrive line by line. For example, this test fakes an OpenAI server-sent events stream for the [chat handler](#server-sent-events):
 
-```rust
-use laravel::http::client;
-use laravel::testing::prelude::*;
+```go
+func TestChatStream(t *testing.T) {
+    http := client.Fake().With("api.openai.com/*",
+        client.Response().
+            Header("content-type", "text/event-stream").
+            Body("data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo!\"}}]}\n\ndata: [DONE]\n\n"),
+    )
 
-#[laravel::test]
-async fn chat_replies_stream(app: Application) {
-    let http = client::fake().with(
-        "api.openai.com/*",
-        client::response()
-            .header("content-type", "text/event-stream")
-            .body(concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n",
-                "data: {\"choices\":[{\"delta\":{\"content\":\"lo!\"}}]}\n\n",
-                "data: [DONE]\n\n",
-            )),
-    );
-
-    app.get("/chat")
-        .await
-        .assert_ok()
-        .assert_see("data: Hel")
-        .assert_see("data: lo!");
+    testing.Get("/chat").
+        AssertStatus(200).
+        AssertSee("data: Hel").
+        AssertSee("data: lo!")
 }
 ```
 
 <a name="inspecting-requests"></a>
 ### Inspecting requests
 
-The fake records every outgoing request while active, including retries. Use `assert_sent` to verify that at least one recorded request matches a predicate:
+The fake records every outgoing request while active, including retries. Use `AssertSent` to verify that at least one recorded request matches a predicate:
 
-```rust
-use laravel::http::Method;
+```go
+http.AssertSent(func(req *client.Request) bool {
+    return req.Method() == "POST" &&
+           req.URL().String() == "https://example.com/users" &&
+           req.HasHeader("x-tenant", "acme") &&
+           req.Data()["name"] == "Taylor"
+})
 
-http.assert_sent(|request| {
-    request.method() == Method::POST
-        && request.url() == "https://example.com/users"
-        && request.has_header("x-tenant", "acme")
-        && request.data()["name"] == "Taylor"
-});
-
-http.assert_not_sent(|request| request.url().contains("/posts"));
-http.assert_sent_count(5);
-http.assert_nothing_sent();
+http.AssertNotSent(func(req *client.Request) bool {
+    return strings.Contains(req.URL().Path, "/posts")
+})
+http.AssertSentCount(5)
+http.AssertNothingSent()
 ```
 
-`Request` exposes the full outgoing request inside both `assert_sent` predicates and [fake callbacks](#fake-callbacks):
+`Request` exposes the full outgoing request inside both `AssertSent` predicates and [fake callbacks](#fake-callbacks):
 
 | Method | Description |
 | --- | --- |
 | `method()` | The HTTP `Method` (`GET`, `POST`, etc.) |
 | `url()` | The full resolved URL, including base URL and query string |
-| `header(name)` | A header's text value as `Option<&str>` |
-| `has_header(name, value)` | Whether the header was sent with the given value |
+| `header(name)` | A header's text value as `*string` |
+| `HasHeader(name, value)` | Whether the header was sent with the given value |
 | `headers()` | All outgoing headers as a `HeaderMap` |
 | `body()` | The raw body bytes (`&[u8]`) |
-| `data()` | Parsed JSON, form, or multipart text fields as `serde_json::Value` |
-| `json::<T>()` | Deserializes a JSON body into a typed struct |
+| `data()` | Parsed JSON, form, or multipart text fields as `map[string]any` |
+| `JSON(&v)` | Deserializes a JSON body into a typed struct |
 | `files()` | Attached multipart files (`&[SentFile]`) |
-| `has_file(name, file_name)` | Whether a multipart file was attached with the given field and filename |
+| `HasFile(name, fileName)` | Whether a multipart file was attached with the given field and filename |
 
-For example, check multipart uploads with `has_file`:
+For example, check multipart uploads with `HasFile`:
 
-```rust
-http.assert_sent(|request| request.has_file("report", "q3.pdf"));
+```go
+http.AssertSent(func(req *client.Request) bool {
+    return req.HasFile("report", "q3.pdf")
+})
 ```
 
 For custom assertions, `sent()` returns all recorded requests and `recorded()` returns `(Request, Response)` pairs:
 
-```rust
-let [(request, response)] = http.recorded().try_into().unwrap();
+```go
+recorded := http.Recorded()
+request, response := recorded[0].Request, recorded[0].Response
 
-assert_eq!(response.status(), 500);
+assert.Equal(t, 500, response.Status())
 ```
 
 <a name="stray-requests"></a>
 ### Stray requests
 
-Unmatched requests receive an empty `200` by default. Call `prevent_stray_requests` to fail any unexpected request with `Error::Invalid`:
+Unmatched requests receive an empty `200` by default. Call `PreventStrayRequests` to fail any unexpected request with `client.ErrInvalid`:
 
-```rust
-use serde_json::json;
-
-let http = client::fake()
-    .with("api.github.com/*", json!({ "login": "taylorotwell" }))
-    .prevent_stray_requests();
+```go
+http := client.Fake().
+    With("api.github.com/*", map[string]any{ "login": "taylorotwell" }).
+    PreventStrayRequests()
 ```
 
-To allow specific live hosts (such as a local test server) while still blocking all other stray requests, use `allow_stray_requests`:
+To allow specific live hosts (such as a local test server) while still blocking all other stray requests, use `AllowStrayRequests`:
 
-```rust
-use serde_json::json;
-
-let http = client::fake()
-    .with("api.github.com/*", json!({ "login": "taylorotwell" }))
-    .allow_stray_requests(["http://127.0.0.1:5000/*"]);
+```go
+http := client.Fake().
+    With("api.github.com/*", map[string]any{ "login": "taylorotwell" }).
+    AllowStrayRequests([]string{ "http://127.0.0.1:5000/*" })
 ```

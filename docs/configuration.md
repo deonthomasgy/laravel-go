@@ -1,4 +1,4 @@
-> **Laravel Go status:** The core behavior described here is available in the current release. Reference examples are preserved exactly from the Laravel documentation as requested.
+> **Laravel Go status:** The core behavior described here is available in the current release. All examples use Go APIs for the Laravel Go project.
 
 # Configuration
 
@@ -54,16 +54,16 @@ You may also [run scheduled tasks](scheduling.md#additional-constraints) only in
 
 You may check the environment anywhere in your application, such as in a handler:
 
-```rust
-use laravel::config::app::Environment;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/config"
 
-let environment = &laravel::config().app.env;
+environment := config.Get().App.Env
 
-if environment.is_local() {
+if environment.IsLocal() {
     // The environment is local...
 }
 
-if matches!(environment, Environment::Local | Environment::Staging) {
+if environment == config.EnvironmentLocal || environment == config.EnvironmentStaging {
     // The environment is either local or staging...
 }
 ```
@@ -73,50 +73,57 @@ if matches!(environment, Environment::Local | Environment::Staging) {
 
 Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a configuration file in `src/config/`. Your application already includes configuration files for the database and CORS, so you may edit those too.
 
-A configuration file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, to add a second database connection for a reporting database in `src/config/database.rs`, start from `Database::from_env(env)` and register the extra connection:
+A configuration file is a function marked `config.Section` that receives the environment and returns one of the framework's sections. For example, to add a second database connection for a reporting database in `config/database.go`, start from `database.FromEnv(env)` and register the extra connection:
 
-```rust
-// src/config/database.rs
-use laravel::config::database::{ConnectionConfig, Database};
-use laravel::config::{self, Env};
+```go
+// config/database.go
+package config
 
-#[config::section]
-fn database(env: &Env) -> Database {
-    let mut database = Database::from_env(env);
+import (
+	"github.com/deonthomasgy/laravel-go/framework/config"
+	"github.com/deonthomasgy/laravel-go/framework/database"
+)
 
-    database.add_connection(
-        "reporting",
-        ConnectionConfig::new(env.get("REPORTING_DATABASE_URL").unwrap_or_default()),
-    );
+func Database(env *config.Env) database.Config {
+	db := database.FromEnv(env)
 
-    database
+	db.AddConnection(
+		"reporting",
+		database.ConnectionConfig{
+			URL: env.Get("REPORTING_DATABASE_URL", ""),
+		},
+	)
+
+	return db
 }
 ```
 
-`Database::from_env` reads your default connection from `DB_CONNECTION`, `DATABASE_URL`, and `DB_MAX_CONNECTIONS`. The [database guide](database.md#configuration) covers connections in detail.
+`database.FromEnv` reads your default connection from `DB_CONNECTION`, `DATABASE_URL`, and `DB_MAX_CONNECTIONS`. The [database guide](database.md#configuration) covers connections in detail.
 
-When you create a new configuration file, such as `src/config/cache.rs`, add a `mod` line for it to `src/config/mod.rs`:
+When you create a new configuration file, such as `config/cache.go`, add a `mod` line for it to `config/config.go`:
 
-```rust
-// src/config/mod.rs
-mod cache;
+```go
+// config/config.go
+package config
+
+import _ "github.com/deonthomasgy/laravel-go/config/cache"
 ```
 
 <a name="reading-environment-variables"></a>
 ### Reading environment variables
 
-A configuration file reads variables through its `Env` argument. The `get` method converts a variable into the type you ask for, such as a number, a `bool`, or a `Driver`. It returns `None` when the variable isn't set, so you may follow it with a default:
+A configuration file reads variables through its `Env` argument. The `get` method converts a variable into the type you ask for, such as a number, a `bool`, or a `Driver`. It returns `nil` when the variable isn't set, so you may follow it with a default:
 
-```rust
-let lifetime: u64 = env.get("SESSION_LIFETIME").unwrap_or(120);
-let domain: Option<String> = env.get("SESSION_DOMAIN");
+```go
+lifetime := env.GetInt("SESSION_LIFETIME", 120)
+domain := env.Get("SESSION_DOMAIN") // returns empty string if not set
 ```
 
 <a name="required-variables"></a>
 Read a variable your application can't run without, such as an API key, with `require` instead:
 
-```rust
-let stripe_key: String = env.require("STRIPE_KEY");
+```go
+stripeKey := env.Require("STRIPE_KEY")
 ```
 
 When a required variable is missing, or a variable has a value that doesn't make sense, such as `APP_DEBUG=maybe`, your application refuses to start and lists every problem:
@@ -130,64 +137,62 @@ the environment is invalid:
 <a name="accessing-configuration-values"></a>
 ### Accessing configuration values
 
-You may read your configuration anywhere in your application, such as in a handler, middleware, or a console command, by calling `laravel::config()`. Each part of the framework has its own section, such as `app`, `session`, or `mail`, and each setting is a field on it:
+You may read your configuration anywhere in your application, such as in a handler, middleware, or a console command, by calling `config.Get()`. Each part of the framework has its own section, such as `app`, `session`, or `mail`, and each setting is a field on it:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/config"
+)
 
-pub async fn show() -> String {
-    let config = laravel::config();
+func Show() string {
+	cfg := config.Get()
 
-    format!("Welcome to {}", config.app.name)
+	return fmt.Sprintf("Welcome to %s", cfg.App.Name)
 }
 ```
 
-Settings you add for your own application, such as your Stripe keys, live in [sections of your own](#your-own-config-sections). You read those by their type, as `Section<Stripe>` in a handler or `laravel::config().section::<Stripe>()` elsewhere. The framework's sections work this way too, so `Section<App>` gives a handler the `app` section.
+Settings you add for your own application, such as your Stripe keys, live in [sections of your own](#your-own-config-sections). You read those by their type, as `Section<Stripe>` in a handler or `config.Get().Section("stripe")` elsewhere. The framework's sections work this way too, so `Section<App>` gives a handler the `app` section.
 
-[Service providers](packages.md#service-providers), which packages use to plug into your application, are the exception. They run while your application is starting up, before `laravel::config()` is available, so they read configuration from the `app` they receive instead. The configuration is complete by then, so a provider may use it to decide what to register, such as a route you only want on your machine:
+[Service providers](packages.md#service-providers), which packages use to plug into your application, are the exception. They run while your application is starting up, before `config.Get()` is available, so they read configuration from the `app` they receive instead. The configuration is complete by then, so a provider may use it to decide what to register, such as a route you only want on your machine:
 
-```rust
-use laravel::container::Registrar;
-use laravel::foundation::ServiceProvider;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/routing"
+)
 
-pub struct MailPreviewServiceProvider;
+type MailPreviewServiceProvider struct{}
 
-impl ServiceProvider for MailPreviewServiceProvider {
-    fn register(&self, app: &mut Registrar) {
-        if app.config().app.env.is_local() {
-            app.routing().web(|route| {
-                route.get("/mail-preview", mail_preview::show);
-            });
-        }
-    }
+func (p MailPreviewServiceProvider) Register(app *foundation.Application) {
+	if app.Config().App.Env.IsLocal() {
+		app.Routing().Get("/mail-preview", MailPreviewShow)
+	}
 }
 ```
 
 <a name="your-own-config-sections"></a>
 ## Your own configuration sections
 
-When your application calls a third-party service such as Stripe, it needs the service's key, and perhaps settings of its own, such as how long to wait for a response. Give those settings a section of your own: a struct that derives `Section`, with each field naming the environment variable it reads.
+When your application calls a third-party service such as Stripe, it needs the service's key, and perhaps settings of its own, such as how long to wait for a response. Give those settings a section of your own: a struct that implements `Section`, with each field naming the environment variable it reads.
 
-Your application's `src/config/services.rs` starts with a section for Sentry, as an example of how to define one. It's a convenient home for the credentials of the services your application calls, but you don't have to use it. To add Stripe, add a section next to Sentry's:
+Your application's `config/services.go` starts with a section for Sentry, as an example of how to define one. It's a convenient home for the credentials of the services your application calls, but you don't have to use it. To add Stripe, add a section next to Sentry's:
 
-```rust
-// src/config/services.rs
-use laravel::config::Section;
-use laravel::time::ExactDuration;
+```go
+// config/services.go
+package config
 
-#[derive(Clone, Section)]
-pub struct Stripe {
-    /// Stripe's secret key.
-    #[env("STRIPE_KEY", required)]
-    pub key: String,
+import "time"
 
-    /// The account to send payouts to, if any.
-    #[env("STRIPE_ACCOUNT")]
-    pub account: Option<String>,
+type Stripe struct {
+	// Stripe's secret key.
+	Key string `env:"STRIPE_KEY,required"`
 
-    /// How long to wait for Stripe before giving up.
-    #[env("STRIPE_TIMEOUT", seconds, default = 10)]
-    pub timeout: ExactDuration,
+	// The account to send payouts to, if any.
+	Account *string `env:"STRIPE_ACCOUNT"`
+
+	// How long to wait for Stripe before giving up.
+	Timeout time.Duration `env:"STRIPE_TIMEOUT,seconds" default:"10s"`
 }
 ```
 
@@ -195,39 +200,45 @@ You don't need to register the section. Laravel reads it from the environment wh
 
 The `timeout` field shows how a section reads a length of time. Environment variables hold plain text, so `seconds` says that `STRIPE_TIMEOUT=30` means 30 seconds. Without the variable, the timeout is 10 seconds, from `default = 10`. Either way, the field holds an [`ExactDuration`](time.md#lengths-of-time) that you may pass straight to the [HTTP client](http-client.md), as the handler below does.
 
-Each field's `#[env(..)]` takes the variable's name, followed by any of these options:
+Each field's ``env:"value"`` takes the variable's name, followed by any of these options:
 
 | Option | Means | Example |
 | --- | --- | --- |
-| `required` | The application won't start without the variable | `#[env("STRIPE_KEY", required)]` |
-| `default = ..` | The value to use when the variable isn't set | `#[env("STRIPE_REGION", default = "us")]` gives `"us"` |
-| `seconds`, `minutes` | The variable is a whole number of seconds or minutes | `#[env("STRIPE_TIMEOUT", seconds)]` reads `STRIPE_TIMEOUT=30` as 30 seconds |
-| `separator = ","` | The variable is a list, split on the separator, for a `Vec<String>` field | `#[env("ADMIN_ROLES", separator = ",")]` reads `ADMIN_ROLES=admin,editor` as `["admin", "editor"]` |
+| `required` | The application won't start without the variable | ``env:"STRIPE_KEY,required"`` |
+| `default = ..` | The value to use when the variable isn't set | ``env:"STRIPE_REGION" default:"us"`` gives `"us"` |
+| `seconds`, `minutes` | The variable is a whole number of seconds or minutes | ``env:"STRIPE_TIMEOUT,seconds"`` reads `STRIPE_TIMEOUT=30` as 30 seconds |
+| `separator = ","` | The variable is a list, split on the separator, for a `[]string` field | ``env:"ADMIN_ROLES,separator=,"`` reads `ADMIN_ROLES=admin,editor` as `["admin", "editor"]` |
 
 To use your section in a handler, accept it as a `Section` argument:
 
-```rust
-use laravel::config::Section;
-use laravel::http::client;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-use crate::config::services::Stripe;
+func Store(stripe Stripe) *httpx.Response {
+	_, err := client.Post("https://api.stripe.com/v1/payment_intents").
+		Token(stripe.Key).
+		Timeout(stripe.Timeout).
+		Form(map[string]string{
+			"amount":   "2000",
+			"currency": "usd",
+		}).
+		Send()
 
-pub async fn store(stripe: Section<Stripe>) -> laravel::Result<Redirect> {
-    client::post("https://api.stripe.com/v1/payment_intents")
-        .token(&stripe.key)
-        .timeout(stripe.timeout)
-        .form([("amount", "2000"), ("currency", "usd")])
-        .await?;
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    Ok(Redirect::back())
+	return httpx.Redirect().Back()
 }
 ```
 
 Elsewhere, such as in a job or a console command, read it from the configuration with `section`:
 
-```rust
-let key = &laravel::config().section::<Stripe>().key;
+```go
+key := config.Get().Section("stripe").(*Stripe).Key
 ```
 
 <a name="debug-mode"></a>
@@ -243,11 +254,11 @@ let key = &laravel::config().section::<Stripe>().key;
 
 Your application keeps its files in the `public`, `storage`, and `resources` directories. To build a path to one of them, use the `app` section's helpers:
 
-```rust
-let app = &laravel::config().app;
+```go
+app := config.Get().App
 
-let invoice = app.storage_path("app/invoices/1234.pdf");
-let logo = app.public_path("images/logo.svg");
+invoice := app.StoragePath("app/invoices/1234.pdf")
+logo := app.PublicPath("images/logo.svg")
 ```
 
 Laravel looks for these directories in the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH` in the process manager's environment:
@@ -261,21 +272,27 @@ Setting `APP_BASE_PATH` in `.env` doesn't work, because Laravel reads `.env` fro
 <a name="configuration-in-tests"></a>
 ## Configuration in tests
 
-Each test gets a configuration of its own, so changing a setting in one test never affects another. Tests read your `.env` file (or `.env.testing` when present) and apply the overrides in `src/testing.rs`. The [testing guide](testing.md#configuring-your-tests) lists the overrides new applications start with.
+Each test gets a configuration of its own, so changing a setting in one test never affects another. Tests read your `.env` file (or `.env.testing` when present) and apply the overrides in `testing/testing.go`. The [testing guide](testing.md#configuring-your-tests) lists the overrides new applications start with.
 
-To change a variable for one test, write a function in your test file that builds the application with `with_env`, then name it in the test's attribute:
+To change a variable for one test, write a function in your test file that builds the application with `WithEnv`, then name it in the test's attribute:
 
-```rust
-use laravel::testing::prelude::*;
+```go
+import (
+	"testing"
+	"time"
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+)
 
-fn short_sessions() -> Application {
-    app::testing::configure().with_env("SESSION_LIFETIME", "5").create()
+func ShortSessions() *foundation.Application {
+	return foundation.Testing().WithEnv("SESSION_LIFETIME", "5").Create()
 }
 
-#[laravel::test(app = short_sessions)]
-async fn sessions_expire_after_five_minutes(app: Application) {
-    assert_eq!(app.config().session.lifetime, 5.minutes());
+func TestSessionsExpireAfterFiveMinutes(t *testing.T) {
+	app := ShortSessions()
+	if app.Config().Session.Lifetime != 5*time.Minute {
+		t.Errorf("expected 5 minutes, got %v", app.Config().Session.Lifetime)
+	}
 }
 ```
 
-`with_env` changes only the variable you name. Every other setting keeps its value from `.env` and `src/testing.rs`.
+`WithEnv` changes only the variable you name. Every other setting keeps its value from `.env` and `testing/testing.go`.

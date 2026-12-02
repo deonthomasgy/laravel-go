@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Redis
 
@@ -18,16 +18,15 @@
 <a name="introduction"></a>
 ## Introduction
 
-[Redis](https://redis.io) is an open source, in-memory key-value store that supports strings, hashes, lists, sets, and sorted sets, making it a great fit for shared counters, leaderboards, and distributed locks across multiple application servers. Laravel provides named Redis connections, configured similarly to [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
+[Redis](https://redis.io) is an open source, in-memory key-value store that supports strings, hashes, lists, sets, and sorted sets, making it a great fit for shared counters, leaderboards, and distributed locks across multiple application servers. Laravel provides named Redis connections, configured similarly to [database connections](database.md), on top of the [`redis`](https://github.com/redis/go-redis) package.
 
-Redis support is enabled through the `redis` Go tooling feature, which is off by default. Enable it in your `Cargo.toml`:
+Redis support is enabled through the `redis` Go feature, which is off by default. Enable it in your `go.mod`:
 
 ```toml
-[dependencies]
-laravel-rust = { version = "0.1", features = ["redis"] }
+require github.com/deonthomasgy/laravel-go v0.1.0
 ```
 
-Without the feature, the `laravel::redis` module is not compiled. Enabling it also allows the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) to store their data in Redis.
+Without the feature, the `github.com/deonthomasgy/laravel-go/framework/redis` module is not compiled. Enabling it also allows the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) to store their data in Redis.
 
 <a name="configuration"></a>
 ## Configuration
@@ -49,33 +48,37 @@ REDIS_URL=rediss://app:secret@redis.internal:6380
 
 Percent-encode the characters that mean something in a URL, such as `@`, `:`, `/`, and `#`, so the password `p@ss` becomes `p%40ss`.
 
-When you need an additional Redis connection beyond `default` and `cache`, create a `src/config/redis.rs` [configuration file](configuration.md#config-files). Start from `Redis::from_env`, which already includes those two connections, and add yours. This one adds a `reports` connection on database 2:
+When you need an additional Redis connection beyond `default` and `cache`, create a `config/redis.go` [configuration file](configuration.md#config-files). Start from `redis.ConfigFromEnv`, which already includes those two connections, and add yours. This one adds a `reports` connection on database 2:
 
-```rust
-// src/config/redis.rs
-use laravel::config::redis::{ConnectionConfig, Redis};
-use laravel::config::{self, Env};
+```go
+// config/redis.go
+package config
 
-#[config::section]
-fn redis(env: &Env) -> Redis {
-    let mut redis = Redis::from_env(env);
+import (
+	"github.com/deonthomasgy/laravel-go/framework/config"
+	"github.com/deonthomasgy/laravel-go/framework/redis"
+)
 
-    redis.add_connection(
-        "reports",
-        ConnectionConfig::new("redis://reports.internal:6379").database(2),
-    );
+func Redis(env config.Env) redis.Config {
+	cfg := redis.ConfigFromEnv(env)
 
-    redis
+	cfg.AddConnection("reports", redis.ConnectionConfig{
+		URL: "redis://reports.internal:6379",
+		DB:  2,
+	})
+
+	return cfg
 }
 ```
 
-Then add the file to `src/config/mod.rs`:
+Then add the file to `config/config.go`:
 
-```rust
-mod redis;
+```go
+// config/config.go
+package config
 ```
 
-By default, connections use a 1-second connect timeout and a 5-second response timeout. You can override either on `ConnectionConfig`, such as `.response_timeout(10.seconds())`.
+By default, connections use a 1-second connect timeout and a 5-second response timeout. You can override either on `ConnectionConfig`, such as `ResponseTimeout: 10 * time.Second`.
 
 > [!WARNING]
 > Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's queue workers run the other's jobs.
@@ -83,13 +86,13 @@ By default, connections use a 1-second connect timeout and a 5-second response t
 <a name="clusters"></a>
 ### Clusters
 
-If your application uses a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/), list one or more seed nodes in `src/config/redis.rs` and the client will discover the rest of the topology automatically:
+If your application uses a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/), list one or more seed nodes in `config/redis.go` and the client will discover the rest of the topology automatically:
 
-```rust
-redis.add_connection("sessions", ConnectionConfig::cluster([
-    "redis://10.0.0.1:6379",
-    "redis://10.0.0.2:6379",
-]));
+```go
+redis.AddConnection("sessions", redis.ClusterConfig([]string{
+	"redis://10.0.0.1:6379",
+	"redis://10.0.0.2:6379",
+}))
 ```
 
 Redis Cluster supports only database `0`. Multi-key commands and transactions require all involved keys to live in the same hash slot, so group related keys with a hash tag such as `{user:42}:name` and `{user:42}:email`. Cluster connections do not support [Pub / Sub](#pubsub) or [blocking commands](#blocking-commands).
@@ -97,88 +100,104 @@ Redis Cluster supports only database `0`. Multi-key commands and transactions re
 <a name="running-commands"></a>
 ## Running commands
 
-Call everyday Redis commands directly on `laravel::redis` to run them against your default connection. For example, this handler increments a post's view counter and returns the updated count:
+Call everyday Redis commands directly on `github.com/deonthomasgy/laravel-go/framework/redis` to run them against your default connection. For example, this handler increments a post's view counter and returns the updated count:
 
-```rust
-use laravel::prelude::*;
-use laravel::redis;
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/redis"
+)
 
-pub async fn view(Params(id): Params<i64>) -> laravel::Result<Json<isize>> {
-    let views = redis::incr(format!("post:{id}:views"), 1).await?;
+func View(req *httpx.Request) *httpx.Response {
+	id := req.Params["id"]
+	views, err := redis.Incr(req.Context(), fmt.Sprintf("post:%s:views", id), 1)
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    Ok(Json(views))
+	return httpx.JSON(views)
 }
 ```
 
-Each helper returns a concrete Go type, such as `Option<String>` for `get`, `Vec<String>` for `lrange`, `isize` for `incr`, `bool` for `exists`, and `HashMap<String, String>` for `hgetall`. Looking up a missing key returns `None` or an empty collection rather than an error:
+Each helper returns a concrete Go type, such as `*string` for `Get`, `[]string` for `LRange`, `int` for `Incr`, `bool` for `Exists`, and `map[string]string` for `HGetAll`. Looking up a missing key returns `nil` or an empty collection rather than an error:
 
-```rust
-redis::set("name", "Taylor").await?;
+```go
+redis.Set(ctx, "name", "Taylor", 0)
 
-let name = redis::get("name").await?;
-let names = redis::lrange("names", 5, 10).await?;
+name, err := redis.Get(ctx, "name").Result()
+names, err := redis.LRange(ctx, "names", 5, 10).Result()
 ```
 
-Top-level helpers cover strings and keys (`get`, `set`, `set_ex`, `set_nx`, `del`, `exists`, `expire`, `ttl`, `incr`, `decr`), hashes (`hget`, `hset`, `hdel`, `hgetall`), lists (`lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`), sets (`sadd`, `srem`, `smembers`, `sismember`), and sorted sets (`zadd`, `zrem`, `zrange`, `zscore`). To run any other Redis command on the default connection, import `Commands` and call it on `redis::default_connection()?`:
+Top-level helpers cover strings and keys (`Get`, `set`, `SetEx`, `SetNX`, `del`, `Exists`, `expire`, `ttl`, `Incr`, `decr`), hashes (`hget`, `hset`, `hdel`, `HGetAll`), lists (`lpush`, `rpush`, `lpop`, `rpop`, `LRange`, `llen`), sets (`sadd`, `srem`, `smembers`, `sismember`), and sorted sets (`zadd`, `zrem`, `zrange`, `zscore`). To run any other Redis command on the default connection, import `Commands` and call it on `redis.Connection("")`:
 
-```rust
-use laravel::redis::{self, Commands};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/redis"
 
-let mut redis = redis::default_connection()?;
+r := redis.Connection("")
 
-let names = redis.mget(&["user:1:name", "user:2:name"]).await?;
-let token = redis.get_del("invite:42").await?;
+names, err := r.MGet(ctx, "user:1:name", "user:2:name").Result()
+token, err := r.GetDel(ctx, "invite:42").Result()
 ```
 
-To expire a key automatically, pass a duration such as `5.minutes()` to `set_ex` or `expire`:
+To expire a key automatically, pass a duration such as `5.minutes()` to `SetEx` or `expire`:
 
-```rust
-redis::expire("name", 5.minutes()).await?;
+```go
+redis.Expire(ctx, "name", 5 * time.Minute)
 ```
 
 Because Redis values are stored as strings, serialize structured Go types yourself when storing them. For example, these handlers store and retrieve a user's preferences as JSON:
 
-```rust
-use laravel::prelude::*;
-use laravel::redis;
-use serde::Serialize;
+```go
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/redis"
+)
 
-#[laravel::input]
-#[derive(Serialize)]
-pub struct Preferences {
-    pub theme: String,
+type Preferences struct {
+	Theme string `json:"theme"`
 }
 
-pub async fn update(
-    Params(id): Params<i64>,
-    Json(preferences): Json<Preferences>,
-) -> laravel::Result<()> {
-    let json = serde_json::to_string(&preferences)?;
+func Update(req *httpx.Request) *httpx.Response {
+	id := req.Params["id"]
+	var preferences Preferences
+	if err := json.NewDecoder(req.Body).Decode(&preferences); err != nil {
+		return httpx.JSONError(err, 400)
+	}
 
-    redis::set(format!("user:{id}:preferences"), json).await?;
+	jsonStr, _ := json.Marshal(preferences)
+	redis.Set(req.Context(), fmt.Sprintf("user:%s:preferences", id), jsonStr, 0)
 
-    Ok(())
+	return httpx.JSON(nil)
 }
 
-pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Option<Preferences>>> {
-    let json = redis::get(format!("user:{id}:preferences")).await?;
+func Show(req *httpx.Request) *httpx.Response {
+	id := req.Params["id"]
+	val, err := redis.Get(req.Context(), fmt.Sprintf("user:%s:preferences", id)).Result()
+	if err == redis.Nil {
+		return httpx.JSON(nil)
+	}
 
-    Ok(Json(json.map(|json| serde_json::from_str(&json)).transpose()?))
+	var prefs Preferences
+	json.Unmarshal([]byte(val), &prefs)
+	return httpx.JSON(prefs)
 }
 ```
 
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-Call `redis::default_connection()` to access the default connection, or `redis::connection(name)` to access another configured connection:
+Call `redis.Connection("")` to access the default connection, or `redis.Connection(name)` to access another configured connection:
 
-```rust
-use laravel::redis::{self, Commands};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/redis"
 
-let mut reports = redis::connection("reports")?;
+reports := redis.Connection("reports")
 
-reports.hset("report:42", "status", "done").await?;
-reports.expire("report:42", 3600).await?;
+reports.HSet(ctx, "report:42", "status", "done")
+reports.Expire(ctx, "report:42", 3600 * time.Second)
 ```
 
 Lookups are cheap and return a lightweight handle to the shared connection, so look connections up wherever you need them rather than storing them on structs. Laravel waits until your first command to connect to Redis, so you won't see connection errors until a command actually runs.
@@ -186,20 +205,26 @@ Lookups are cheap and return a lightweight handle to the shared connection, so l
 <a name="other-commands-and-return-types"></a>
 ### Other commands and return types
 
-To decode a reply into a different type, such as raw bytes, invoke the command through `client::AsyncCommands`:
+To decode a reply into a different type, such as raw bytes, invoke the command through `redis.Commands`:
 
-```rust
-use laravel::redis::{self, client::AsyncCommands};
+```go
+import "context"
 
-let mut redis = redis::default_connection()?;
+import "github.com/deonthomasgy/laravel-go/framework/redis"
+func Example(ctx context.Context) any {
+conn, _ := redis.Connection()
 
-let avatar: Option<Vec<u8>> = AsyncCommands::get(&mut redis, "avatar:42").await?;
+var avatar []byte
+_ = conn.Get(ctx, "avatar:42").Scan(&avatar)
+
+return nil
+}
 ```
 
-For commands without a typed helper method, build the command with `command`, attach arguments with `arg`, and await it. Annotate the expected return type, or bind the reply with `let () =` to ignore it:
+For commands without a typed helper method, build the command with `Command`, attach arguments with `Arg`, and await it. Annotate the expected return type, or bind the reply with `_` to ignore it:
 
-```rust
-let info: String = redis.command("CLIENT").arg("INFO").await?;
+```go
+info, err := redis.Do(ctx, "CLIENT", "INFO").String()
 ```
 
 <a name="pipelines-and-transactions"></a>
@@ -207,26 +232,28 @@ let info: String = redis.command("CLIENT").arg("INFO").await?;
 
 When you need to send many commands to Redis at once, use `pipeline` to batch them into a single round trip instead of awaiting each command individually. Redis executes pipelined commands in order, though commands from other clients may interleave between them. For example, this pipeline resets the view counters of a thousand posts (calling `ignore` on each command so its reply is discarded):
 
-```rust
-use laravel::redis;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/redis"
 
-let () = redis::default_connection()?
-    .pipeline(|pipe| {
-        for id in 1..=1000 {
-            pipe.set(format!("post:{id}:views"), 0).ignore();
-        }
-    })
-    .await?;
+_ = redis.Connection("").Pipeline(ctx, func(pipe redis.Pipeliner) {
+	for id := 1; id <= 1000; id++ {
+		pipe.Set(ctx, fmt.Sprintf("post:%d:views", id), 0, 0)
+	}
+})
 ```
 
 When your commands must execute atomically without other clients interleaving between them, use `transaction` instead. It sends all commands in a single `MULTI` / `EXEC` block and returns their results as a tuple:
 
-```rust
-let (user_visits, total_visits): (i64, i64) = redis::default_connection()?
-    .transaction(|tx| {
-        tx.incr("user_visits", 1).incr("total_visits", 1);
-    })
-    .await?;
+```go
+func Example(ctx context.Context) error {
+	var userVisits, totalVisits int64
+	_, err := redis.Connection("").Transaction(ctx, func(tx redis.Pipeliner) error {
+		tx.Incr(ctx, "user_visits")
+		tx.Incr(ctx, "total_visits")
+		return nil
+	})
+	return err
+}
 ```
 
 Because Redis executes every command in a transaction together after receiving the entire block, one command cannot inspect the result of an earlier command in the same transaction. Use a Lua script when you need conditional logic based on intermediate values.
@@ -234,24 +261,20 @@ Because Redis executes every command in a transaction together after receiving t
 <a name="lua-scripts"></a>
 ### Lua scripts
 
-Lua scripts execute atomically on the Redis server while allowing you to read values and branch on the results. Pass the script to `eval`, attach key names with `key` (exposed as `KEYS` in Lua) and additional arguments with `arg` (exposed as `ARGV`). For example, this script increments one counter and also increments a second counter once the first exceeds five:
+Lua scripts execute atomically on the Redis server while allowing you to read values and branch on the results. Pass the script to `Eval`, attach key names with `Key` (exposed as `KEYS` in Lua) and additional arguments with `Arg` (exposed as `ARGV`). For example, this script increments one counter and also increments a second counter once the first exceeds five:
 
-```rust
-use laravel::redis;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/redis"
 
-let counter: i64 = redis::default_connection()?
-    .eval(r#"
-        local counter = redis.call("incr", KEYS[1])
+counter, err := redis.Connection("").Eval(ctx, `
+	local counter = redis.call("incr", KEYS[1])
 
-        if counter > 5 then
-            redis.call("incr", KEYS[2])
-        end
+	if counter > 5 then
+		redis.call("incr", KEYS[2])
+	end
 
-        return counter
-    "#)
-    .key("first-counter")
-    .key("second-counter")
-    .await?;
+	return counter
+`, []string{"first-counter", "second-counter"}).Int64()
 ```
 
 To learn more about writing Redis scripts, check out the [Redis Lua scripting documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/).
@@ -259,33 +282,41 @@ To learn more about writing Redis scripts, check out the [Redis Lua scripting do
 <a name="pubsub"></a>
 ## Pub / Sub
 
-Redis Pub / Sub lets one process broadcast messages to any number of listening processes. For example, a handler may publish an event when an order ships so every process subscribed to the `orders` channel receives it. Call `publish` with any `Serialize` value; strings and numbers are sent as plain text, while structs are serialized as JSON:
+Redis Pub / Sub lets one process broadcast messages to any number of listening processes. For example, a handler may publish an event when an order ships so every process subscribed to the `orders` channel receives it. Call `Publish` with any `json.Marshaler` value; strings and numbers are sent as plain text, while structs are serialized as JSON:
 
-```rust
-use laravel::redis;
-use serde::{Deserialize, Serialize};
+```go
+import "context"
 
-#[derive(Serialize, Deserialize)]
-pub struct OrderShipped {
-    pub id: i64,
+import (
+
+	"github.com/deonthomasgy/laravel-go/framework/redis"
+)
+func Example(ctx context.Context) any {
+type OrderShipped struct {
+	ID int64 `json:"id"`
 }
 
-redis::default_connection()?.publish("orders", OrderShipped { id: 42 }).await?;
-redis::default_connection()?.publish("news", "We're open").await?;
+conn, _ := redis.Connection()
+_ = conn.Publish(ctx, "orders", OrderShipped{ID: 42})
+_ = conn.Publish(ctx, "news", "We're open")
+
+return nil
+}
 ```
 
-Calling `subscribe` opens a dedicated connection and returns an async stream of incoming messages. Because a subscriber listens indefinitely until stopped, run it inside a [console command](console.md):
+Calling `subscribe` opens a dedicated connection and returns an asynchronous stream of incoming messages. Because a subscriber listens indefinitely until stopped, run it inside a [console command](console.md):
 
-```rust
-use laravel::redis;
-use laravel::stream::StreamExt;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/redis"
 
-let mut messages = redis::default_connection()?.subscribe("orders").await?;
+sub := redis.Connection("").Subscribe(ctx, "orders")
+defer sub.Close()
 
-while let Some(message) = messages.next().await {
-    let order: OrderShipped = message.json()?;
+for msg := range sub.Channel() {
+	var order OrderShipped
+	msg.ScanJSON(&order)
 
-    // Handle the shipped order...
+	// Handle the shipped order...
 }
 ```
 
@@ -294,10 +325,10 @@ Each `Message` provides these methods:
 | Method | Returns |
 | --- | --- |
 | `channel()` | The channel the message was published on |
-| `pattern()` | The pattern it matched for a pattern subscription, or `None` |
+| `pattern()` | The pattern it matched for a pattern subscription, or `nil` |
 | `body()` | The raw message bytes as published |
 | `text()` | The message payload as UTF-8 text |
-| `json::<T>()` | The message payload deserialized from JSON |
+| `ScanJSON(&val)` | The message payload deserialized from JSON |
 
 You may pass a slice such as `&["orders", "refunds"]` to subscribe to multiple channels at once, or call `psubscribe("users.*")` to subscribe to every channel matching a glob pattern. Dropping the stream unsubscribes automatically.
 
@@ -308,14 +339,17 @@ If a subscription loses its connection, it attempts to reconnect for up to 30 se
 
 By default, every request shares a single multiplexed connection per named Redis connection. Running a blocking command such as `BLPOP` on that shared connection would stall other requests waiting on it, and `WATCH` would interfere with other requests' transactions. Run blocking commands on a dedicated connection instead.
 
-For example, this worker waits up to 5 seconds for an item on the `uploads` list, returning the list name and item or `None` on timeout:
+For example, this worker waits up to 5 seconds for an item on the `uploads` list, returning the list name and item or `nil` on timeout:
 
-```rust
-use laravel::redis::{self, Commands};
+```go
+import (
+	"time"
+	"github.com/deonthomasgy/laravel-go/framework/redis"
+)
 
-let mut worker = redis::default_connection()?.dedicated().await?;
+worker := redis.Connection("").Dedicated(ctx)
 
-let upload: Option<[String; 2]> = worker.blpop("uploads", 5.0).await?;
+upload, err := worker.BLPop(ctx, 5 * time.Second, "uploads").Result()
 ```
 
 `dedicated` opens a standalone connection to the same server and database with no response timeout and closes it when dropped. Dedicated connections do not reconnect automatically, so open a new one if an error occurs.
@@ -330,20 +364,23 @@ Some Redis servers and proxies close idle connections. If the server hasn't answ
 <a name="adding-connections-at-runtime"></a>
 ## Adding connections at runtime
 
-When a Redis connection's URL is not known until startup, such as a connection loaded from your database, you may add or replace connections inside a `booted` hook in `src/app.rs`:
+When a Redis connection's URL is not known until startup, such as a connection loaded from your database, you may add or replace connections inside a `booted` hook in `main.go`:
 
-```rust
-use laravel::config::redis::ConnectionConfig;
-use laravel::redis::RedisManager;
+```go
+import (
+	"context"
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/redis"
+)
 
-Application::configure().booted(async |app| {
-    app.resolve::<RedisManager>().await?.add_connection(
-        "reports",
-        ConnectionConfig::new("redis://reports.internal:6379"),
-    );
+app.Booted(func(ctx context.Context, app *foundation.Application) error {
+	redis.Invoke(app).AddConnection(
+		"reports",
+		redis.ConnectionConfig{URL: "redis://reports.internal:6379"},
+	)
 
-    Ok(())
-});
+	return nil
+})
 ```
 
-You can also call `redis::manager().add_connection(..)` and `redis::manager().remove_connection(..)` directly from handlers or console commands. Any requests already using a replaced or removed connection will finish normally, and the old connection closes once they're done. Because registered connections stay in memory until removed, be sure to call `remove_connection` when retiring dynamic connections such as per-tenant servers.
+You can also call `redis.Manager().AddConnection(value)` and `redis.Manager().RemoveConnection(value)` directly from handlers or console commands. Any requests already using a replaced or removed connection will finish normally, and the old connection closes once they're done. Because registered connections stay in memory until removed, be sure to call `RemoveConnection` when retiring dynamic connections such as per-tenant servers.

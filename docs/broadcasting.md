@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Broadcasting
 
@@ -32,25 +32,29 @@ Laravel publishes broadcast events to a [Reverb](https://reverb.laravel.com) ser
 <a name="configuration"></a>
 ## Configuration
 
-The `BROADCAST_CONNECTION` environment variable controls how Laravel publishes broadcasts:
+The `BROADCAST_DRIVER` environment variable controls how Laravel publishes broadcasts:
 
 | Connection | Behavior |
 | --- | --- |
 | `reverb` | Publishes events to a Reverb server. |
 | `log` | Writes each broadcast's event name, channels, and payload to the log instead of publishing. New applications use this for local development. |
-| `discard` | Drops all broadcasts without logging. Selected when `BROADCAST_CONNECTION` is unset or empty. |
+| `discard` | Drops all broadcasts without logging. Selected when `BROADCAST_DRIVER` is unset or empty. |
 
-To broadcast events to a browser on your machine, you need a running Reverb server. For local development, Laravel includes one behind the `reverb` feature. Add `reverb` to the features your application already enables for `laravel-rust` in `Cargo.toml`:
+To broadcast events to a browser on your machine, you need a running Reverb server. For local development, Laravel includes one behind the `reverb` feature. Add `reverb` to the features your application already enables for `laravel-go` in `go.mod`:
 
 ```toml
-[dependencies]
-laravel-rust = { version = "0.1", features = ["database-postgres", "redis", "sqs", "reverb"] }
+// go.mod
+module app
+
+go 1.27
+
+require github.com/deonthomasgy/laravel-go/framework v0.1.0
 ```
 
-Next, switch `BROADCAST_CONNECTION` to `reverb` and choose credentials in your `.env` file. The local Reverb server reads the same `REVERB_APP_ID`, `REVERB_APP_KEY`, and `REVERB_APP_SECRET` variables as the `reverb` broadcast connection, so values such as these work for local development without extra setup:
+Next, switch `BROADCAST_DRIVER` to `reverb` and choose credentials in your `.env` file. The local Reverb server reads the same `REVERB_APP_ID`, `REVERB_APP_KEY`, and `REVERB_APP_SECRET` variables as the `reverb` broadcast connection, so values such as these work for local development without extra setup:
 
 ```ini
-BROADCAST_CONNECTION=reverb
+BROADCAST_DRIVER=reverb
 REVERB_APP_ID=my-app
 REVERB_APP_KEY=my-key
 REVERB_APP_SECRET=my-secret
@@ -64,7 +68,7 @@ Keep `REVERB_APP_SECRET` on the server. The browser only needs the application k
 Start the local Reverb server with the `reverb:start` command:
 
 ```shell
-laravel reverb:start
+go run . reverb:start
 ```
 
 To learn more about configuring and running the local server, check out the [WebSockets guide](websockets.md). In production, use Laravel Cloud's managed [Reverb server](https://laravel.com/cloud/docs/resources/websockets) instead of running `reverb:start`.
@@ -74,56 +78,65 @@ Laravel delivers broadcasts through your [queue](queues.md). For events to reach
 <a name="broadcasting-events"></a>
 ## Broadcasting events
 
-Any [event](events.md#defining-events) can be broadcast by listing its channels in the `#[event(broadcast(..))]` attribute. For example, this `OrderShipped` event broadcasts on a private channel for its order:
+Any [event](events.md#defining-events) can be broadcast by listing its channels in the `BroadcastOn()` attribute. For example, this `OrderShipped` event broadcasts on a private channel for its order:
 
-```rust
-use laravel::event::Event;
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/broadcast"
+)
 
-#[derive(Event)]
-#[event(broadcast(private = "orders.{order_id}"))]
-pub struct OrderShipped {
-    pub order_id: i64,
-    pub tracking_number: String,
-    pub(crate) internal_note: String,
+type OrderShipped struct {
+	OrderID        int64  `json:"order_id"`
+	TrackingNumber string `json:"tracking_number"`
+	InternalNote   string `json:"-"`
+}
+
+func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{
+		broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID)),
+	}
 }
 ```
 
 Dispatch the event as you normally would, such as from the handler that marks the order as shipped:
 
-```rust
-use crate::events::OrderShipped;
-
-OrderShipped {
-    order_id: 42,
-    tracking_number: "TRACK-123".into(),
-    internal_note: "Packed by warehouse B".into(),
-}
-.dispatch()
-.await?;
+```go
+err := broadcast.Dispatch(ctx, OrderShipped{
+	OrderID:        42,
+	TrackingNumber: "TRACK-123",
+	InternalNote:   "Packed by warehouse B",
+})
 ```
 
-This publishes an `OrderShipped` event to the `private-orders.42` channel with `order_id` and `tracking_number` in its payload. Any [listeners](events.md#defining-listeners) registered for the event still run as usual.
+This publishes an `OrderShipped` event to the `private-orders.42` channel with `OrderID` and `TrackingNumber` in its payload. Any [listeners](events.md#defining-listeners) registered for the event still run as usual.
 
 <a name="channels"></a>
 ### Channels
 
 Use `public`, `private`, or `presence` to choose each channel's visibility, and repeat them to broadcast on multiple channels. Each `{field}` placeholder is replaced with the value of that field on the event, including private fields. A [model](models.md) field formats as its route key so your [channel authorization callback](#authorizing-subscriptions) can bind the model again:
 
-```rust
-use laravel::event::Event;
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/broadcast"
+)
 
-use crate::models::Order;
+type OrderShipped struct {
+	Order  models.Order `json:"order"`
+	UserID int64        `json:"user_id"`
+}
 
-#[derive(Event)]
-#[event(broadcast(
-    name = "order.shipped",
-    private = "orders.{order}",
-    private = "users.{user_id}",
-    public = "shipping",
-))]
-pub struct OrderShipped {
-    pub order: Order,
-    pub user_id: i64,
+func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{
+		broadcast.Private(fmt.Sprintf("orders.%v", e.Order.ID)),
+		broadcast.Private(fmt.Sprintf("users.%d", e.UserID)),
+		broadcast.Public("shipping"),
+	}
+}
+
+func (e OrderShipped) BroadcastAs() string {
+	return "order.shipped"
 }
 ```
 
@@ -134,121 +147,116 @@ By default, an event broadcasts under its struct name, such as `OrderShipped`. Y
 <a name="the-payload"></a>
 ### The payload
 
-Laravel builds the broadcast payload from the event's `pub` fields and omits private and `pub(crate)` fields. Every `pub` field included in the payload must implement `Serialize`. You may also rename or exclude individual `pub` fields using attributes:
+Laravel builds the broadcast payload from the event's `exported` fields and omits private and `exported(package)` fields. Every `exported` field included in the payload must implement `json.Marshaler`. You may also rename or exclude individual `exported` fields using attributes:
 
-```rust
-use laravel::event::Event;
+```go
+type OrderShipped struct {
+	OrderID        int64  `json:"order_id"`
+	TrackingNumber string `json:"trackingNumber"` // Renamed
+	Warehouse      string `json:"-"`              // Skipped
+	InternalNote   string `json:"-"`              // Private/Internal
+}
 
-#[derive(Event)]
-#[event(broadcast(private = "orders.{order_id}"))]
-pub struct OrderShipped {
-    pub order_id: i64,
-    #[event(rename = "trackingNumber")]
-    pub tracking_number: String,
-    #[event(skip)]
-    pub warehouse: String,
-    pub(crate) internal_note: String,
+func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{
+		broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID)),
+	}
 }
 ```
 
-In this example, `order_id` and `trackingNumber` are sent to the browser, while `warehouse` and `internal_note` are omitted.
+In this example, `OrderID` and `trackingNumber` are sent to the browser, while `warehouse` and `InternalNote` are omitted.
 
 Every subscriber on the channel receives the same payload, so only include data that every authorized subscriber is allowed to see.
 
 <a name="custom-broadcasts"></a>
 ### Custom broadcasts
 
-When the attribute isn't flexible enough, such as when you need a custom payload shape or want to broadcast only under certain conditions, mark the event with `#[event(broadcast)]` and implement the `Broadcast` trait. Implement `broadcast_on` to return the channels, and optionally implement `broadcast_with` for the payload, `broadcast_as` for the event name, and `broadcast_when` to conditionally skip broadcasting:
+When the attribute isn't flexible enough, such as when you need a custom payload shape or want to broadcast only under certain conditions, mark the event with `broadcast.Channel` and implement the `Broadcast` trait. Implement `BroadcastOn` to return the channels, and optionally implement `BroadcastWith` for the payload, `BroadcastAs` for the event name, and `BroadcastWhen` to conditionally skip broadcasting:
 
-```rust
-use laravel::broadcast::{Broadcast, Channel};
-use laravel::event::Event;
-use serde_json::{Value, json};
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/broadcast"
+)
 
-#[derive(Event)]
-#[event(broadcast)]
-pub struct OrderUpdated {
-    pub order_id: i64,
-    pub status: String,
-    notify: bool,
+type OrderUpdated struct {
+	OrderID int64  `json:"order_id"`
+	Status  string `json:"status"`
+	Notify  bool   `json:"-"`
 }
 
-impl Broadcast for OrderUpdated {
-    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![Channel::private(format!("orders.{}", self.order_id))?])
-    }
+func (e OrderUpdated) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{
+		broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID)),
+	}
+}
 
-    fn broadcast_with(&self) -> laravel::Result<Value> {
-        Ok(json!({ "id": self.order_id, "status": self.status }))
-    }
+func (e OrderUpdated) BroadcastWith() any {
+	return map[string]any{
+		"id":     e.OrderID,
+		"status": e.Status,
+	}
+}
 
-    fn broadcast_when(&self) -> bool {
-        self.notify
-    }
+func (e OrderUpdated) BroadcastWhen() bool {
+	return e.Notify
 }
 ```
 
-`broadcast_with` must return a JSON object. When `broadcast_when` returns `false`, Laravel skips the broadcast while still running the event's listeners. To push updated values to Inertia's live props, implement `broadcast_props` as covered in the [Inertia guide](inertia.md#broadcast-new-values).
+`BroadcastWith` must return a JSON object. When `BroadcastWhen` returns `false`, Laravel skips the broadcast while still running the event's listeners. To push updated values to Inertia's live props, implement `json tags` as covered in the [Inertia guide](inertia.md#broadcast-new-values).
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
 
-Before a browser can subscribe to a private or presence channel, Echo sends an authorization request to your application to verify that the current user may listen. New applications register their channels in `src/routes/channels.rs`, which `src/app.rs` passes to `routing.channels` to serve Echo's requests at `POST /broadcasting/auth`. Each channel pairs a pattern with an authorization callback that accepts the same arguments as a [handler](handlers.md), such as `Authenticated<User>`, `Auth<User>`, `Inject<T>`, `Params`, and models.
+Before a browser can subscribe to a private or presence channel, Echo sends an authorization request to your application to verify that the current user may listen. New applications register their channels in `routes/channels.go`, which `main.go` passes to `routing.channels` to serve Echo's requests at `POST /broadcasting/auth`. Each channel pairs a pattern with an authorization callback that accepts the same arguments as a [handler](handlers.md), such as `Authenticated<User>`, `Auth<User>`, `Inject<T>`, `Params`, and models.
 
-For example, suppose your application has an `Order` [model](models.md) and each user has a `team_id` column. The following channel definitions allow signed-in users to subscribe to their own orders and to their team's presence channel:
+For example, suppose your application has an `Order` [model](models.md) and each user has a `TeamID` column. The following channel definitions allow signed-in users to subscribe to their own orders and to their team's presence channel:
 
-```rust
-use laravel::broadcast::{Channels, Member};
-use laravel::prelude::*;
-use serde_json::json;
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/broadcast"
+)
 
-use crate::models::{Order, User};
+func RegisterChannels(router *broadcast.Router) {
+	router.Private("orders.{order}", func(user *models.User, orderID int64) bool {
+		return user.ID == GetOrder(orderID).UserID
+	})
 
-pub fn routes(channel: &mut Channels) {
-    channel.private("orders.{order}", order);
-    channel.presence("teams.{team}", team);
-}
+	router.Presence("teams.{team}", func(user *models.User, teamID int64) *broadcast.Member {
+		if user.TeamID != teamID {
+			return nil
+		}
 
-async fn order(order: Order, user: Authenticated<User>) -> bool {
-    order.user_id == user.id
-}
-
-async fn team(Params(team): Params<i64>, user: Authenticated<User>) -> laravel::Result<Option<Member>> {
-    if user.team_id != team {
-        return Ok(None);
-    }
-
-    Ok(Some(Member::new(
-        user.id.to_string(),
-        json!({ "id": user.id, "name": user.name }),
-    )?))
+		return broadcast.NewMember(fmt.Sprint(user.ID), map[string]any{
+			"id":   user.ID,
+			"name": user.Name,
+		})
+	})
 }
 ```
 
 Extracting `Authenticated<User>` denies guests with a `403` response automatically without calling your callback or redirecting to a login page. If a channel needs to inspect optional authentication state instead, extract `Auth<User>`.
 
-A private channel callback returns `true` to authorize the subscription or `false` to deny it. A presence channel callback returns `Some(Member)` with the member data visible to other subscribers on the channel, or `None` to deny the subscription. Only include member fields that every subscriber on the channel may see.
+A private channel callback returns `true` to authorize the subscription or `false` to deny it. A presence channel callback returns a non-nil value with the member data visible to other subscribers on the channel, or `nil` to deny the subscription. Only include member fields that every subscriber on the channel may see.
 
 Channel patterns omit the `private-` or `presence-` prefix, and each `{parameter}` matches a single dot-separated segment. Browsers cannot subscribe to any private or presence channel that has not been registered.
 
 Callbacks bind models like handlers do, matching each [route parameter](models.md#route-model-binding) by name so `order: Order` reads `{order}`. As with nested routes, `teams.{team}.orders.{order}` scopes the order to that team. If no matching row exists or a parameter fails to parse, Laravel rejects the subscription with a `403` response without calling your callback:
 
-```rust
-use laravel::broadcast::Channels;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/broadcast"
+)
 
-use crate::models::{Order, Team, User};
-
-pub fn routes(channel: &mut Channels) {
-    channel.private("teams.{team}.orders.{order}", team_order);
-}
-
-async fn team_order(team: Team, order: Order, user: Authenticated<User>) -> bool {
-    user.team_id == team.id && order.user_id == user.id
+func RegisterChannels(router *broadcast.Router) {
+	router.Private("teams.{team}.orders.{order}", func(user *models.User, team models.Team, order models.Order) bool {
+		return user.TeamID == team.ID && order.UserID == user.ID
+	})
 }
 ```
 
-New applications include a sample `example-channel` in `src/routes/channels.rs` that returns `true`; replace it with your own channels.
+New applications include a sample `example-channel` in `routes/channels.go` that returns `true`; replace it with your own channels.
 
 > [!WARNING]
 > Registering a channel does not require authentication on its own. A callback that returns `true` without checking the user allows guests to subscribe as well.
@@ -435,23 +443,17 @@ export function ConnectionIndicator() {
 <a name="dispatch-options"></a>
 ## Dispatch options
 
-Often, the browser that triggered an action already reflects the change and doesn't need to receive the broadcast. To exclude the current user's browser tab, dispatch the event with `broadcast::event` and call `to_others`:
+Often, the browser that triggered an action already reflects the change and doesn't need to receive the broadcast. To exclude the current user's browser tab, dispatch the event with `broadcast.Event` and call `ToOthers`:
 
-```rust
-use laravel::broadcast;
-
-use crate::events::OrderShipped;
-
-broadcast::event(OrderShipped {
-    order_id: 42,
-    tracking_number: "TRACK-123".into(),
-    internal_note: "Packed by warehouse B".into(),
-})
-.to_others()
-.await?;
+```go
+broadcast.Event(OrderShipped{
+	OrderID:        42,
+	TrackingNumber: "TRACK-123",
+	InternalNote:   "Packed by warehouse B",
+}).ToOthers(request).Send(ctx)
 ```
 
-`to_others` reads the socket ID from the request's `X-Socket-ID` header and excludes only that browser tab, leaving the user's other open tabs subscribed. If the request does not include a socket ID, `to_others` broadcasts to everyone.
+`ToOthers` reads the socket ID from the request's `X-Socket-ID` header and excludes only that browser tab, leaving the user's other open tabs subscribed. If the request does not include a socket ID, `ToOthers` broadcasts to everyone.
 
 To send the `X-Socket-ID` header automatically on every Inertia request (including pages without a [live prop](inertia.md#live-props)), register a socket ID resolver alongside `configureEcho` in `resources/js/app.tsx`:
 
@@ -467,32 +469,28 @@ configureEcho({
 socketId.resolveUsing(() => echo().socketId());
 ```
 
-When making requests with `fetch`, read the socket ID from Echo's `useSocketId` hook and pass it in the `X-Socket-ID` header. Outside a request, such as inside a queued job, you may exclude a specific socket directly with `except_socket("123.456")`.
+When making requests with `fetch`, read the socket ID from Echo's `useSocketId` hook and pass it in the `X-Socket-ID` header. Outside a request, such as inside a queued job, you may exclude a specific socket directly with `ExceptSocket("123.456")`.
 
-`broadcast::event` dispatches the event and runs its listeners like `dispatch`, with these additional options:
+`broadcast.Event` dispatches the event and runs its listeners like `dispatch`, with these additional options:
 
 | Method | Effect |
 | --- | --- |
-| `to_others()` | Excludes the browser tab that sent the current request. |
-| `except_socket(id)` | Excludes the given socket ID. |
+| `ToOthers()` | Excludes the browser tab that sent the current request. |
+| `ExceptSocket(id)` | Excludes the given socket ID. |
 | `via(name)` | Publishes through the named broadcast connection. |
-| `on_connection(name)`, `on_queue(name)` | Delivers the broadcast through the given queue connection or queue. |
+| `OnConnection(name)`, `OnQueue(name)` | Delivers the broadcast through the given queue connection or queue. |
 
 <a name="one-off-broadcasts"></a>
 ## One-off broadcasts
 
-Some messages don't warrant a dedicated event struct, such as progress updates from a long-running export. You may publish directly to a channel by passing an event name and payload. For example, a job exporting a report can broadcast its progress using its `export_id`:
+Some messages don't warrant a dedicated event struct, such as progress updates from a long-running export. You may publish directly to a channel by passing an event name and payload. For example, a job exporting a report can broadcast its progress using its `ExportID`:
 
-```rust
-use laravel::broadcast;
-use serde_json::json;
-
-broadcast::private(format!("exports.{export_id}"))
-    .send("export.progress", json!({ "percent": 75 }))
-    .await?;
+```go
+broadcast.Private(fmt.Sprintf("exports.%d", exportID)).
+	Send(ctx, "export.progress", map[string]any{"percent": 75})
 ```
 
-`broadcast::public`, `broadcast::private`, and `broadcast::presence` take the channel name without its prefix. `send` delivers through the queue as broadcast events do, while `send_now` publishes immediately. Both support all of the [dispatch options](#dispatch-options). Because the event name above contains dots, listen for it in Echo with a leading dot: `'.export.progress'`.
+`broadcast.Public`, `broadcast.Private`, and `broadcast.Presence` take the channel name without its prefix. `send` delivers through the queue as broadcast events do, while `SendNow` publishes immediately. Both support all of the [dispatch options](#dispatch-options). Because the event name above contains dots, listen for it in Echo with a leading dot: `'.export.progress'`.
 
 One-off broadcasts do not dispatch an application event, so no listeners run.
 
@@ -501,15 +499,19 @@ One-off broadcasts do not dispatch an application event, so no listeners run.
 
 Dispatching a broadcast event prepares its channels and payload, then pushes a job onto your queue to publish them. If Reverb is temporarily unreachable, the job retries automatically. If Reverb rejects the broadcast, such as for an invalid `REVERB_APP_SECRET`, the job fails immediately with Reverb's error message. Inside a [database transaction](events.md#database-transactions), the broadcast waits until the transaction commits, and a rollback discards it so browsers never receive updates for rolled-back data.
 
-To publish without using the queue, add `immediately` to the `broadcast` attribute. Dispatching then publishes right away and returns any Reverb error directly. Inside a transaction, the broadcast still waits for the commit, and `db::transaction` returns any publish failure as an `AfterCommitError`:
+To publish without using the queue, add `immediately` to the `broadcast` attribute. Dispatching then publishes right away and returns any Reverb error directly. Inside a transaction, the broadcast still waits for the commit, and `db.Transaction` returns any publish failure as an `AfterCommitError`:
 
-```rust
-use laravel::event::Event;
+```go
+type OrderShipped struct {
+	OrderID int64 `json:"order_id"`
+}
 
-#[derive(Event)]
-#[event(broadcast(public = "orders", immediately))]
-pub struct OrderShipped {
-    pub order_id: i64,
+func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Public("orders")}
+}
+
+func (e OrderShipped) BroadcastImmediately() bool {
+	return true
 }
 ```
 
@@ -518,45 +520,33 @@ Most applications should leave broadcasting on the queue so a Reverb outage does
 <a name="testing"></a>
 ## Testing
 
-Call `broadcast::fake()` in a test to record broadcasts in memory instead of publishing them. The event's listeners still run as normal:
+Call `broadcast.Fake()` in a test to record broadcasts in memory instead of publishing them. The event's listeners still run as normal:
 
-```rust
-use laravel::broadcast;
-use laravel::testing::prelude::*;
+```go
+func TestShippingBroadcast(t *testing.T) {
+	fake := broadcast.Fake()
 
-use crate::events::OrderShipped;
+	broadcast.Dispatch(ctx, OrderShipped{
+		OrderID:        42,
+		TrackingNumber: "TRACK-123",
+		InternalNote:   "Packed by warehouse B",
+	})
 
-#[laravel::test]
-async fn shipping_an_order_broadcasts_it(_app: Application) -> laravel::Result<()> {
-    let broadcasts = broadcast::fake();
-
-    OrderShipped {
-        order_id: 42,
-        tracking_number: "TRACK-123".into(),
-        internal_note: "Packed by warehouse B".into(),
-    }
-    .dispatch()
-    .await?;
-
-    broadcasts.assert_broadcasted_where::<OrderShipped>(|event| {
-        event.channels == ["private-orders.42"]
-            && event.payload["tracking_number"] == "TRACK-123"
-            && event.payload.get("internal_note").is_none()
-    });
-
-    Ok(())
+	fake.AssertBroadcasted(func(event OrderShipped, channels []broadcast.Channel, payload map[string]any) bool {
+		return channels[0].Name() == "private-orders.42" &&
+			payload["tracking_number"] == "TRACK-123" &&
+			payload["internal_note"] == nil
+	})
 }
 ```
 
-The broadcast fake also provides `assert_broadcasted`, `assert_broadcasted_times`, `assert_not_broadcasted`, and `assert_nothing_broadcasted`. To inspect a one-off broadcast, look it up by event name:
+The broadcast fake also provides `AssertBroadcasted`, `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`. To inspect a one-off broadcast, look it up by event name:
 
-```rust
-use serde_json::json;
+```go
+records := fake.BroadcastsNamed("export.progress")
 
-let records = broadcasts.broadcast_named("export.progress");
-
-assert_eq!(records[0].channels, ["private-exports.42"]);
-assert_eq!(records[0].payload, json!({ "percent": 75 }));
+assert.Equal(t, records[0].Channels, []string{"private-exports.42"})
+assert.Equal(t, records[0].Payload, map[string]any{"percent": 75})
 ```
 
-An [event fake](events.md#testing-events) records the event without broadcasting it, so use `broadcast::fake()` on its own when testing broadcasts.
+An [event fake](events.md#testing-events) records the event without broadcasting it, so use `broadcast.Fake()` on its own when testing broadcasts.

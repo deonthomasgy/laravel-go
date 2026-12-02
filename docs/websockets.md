@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # WebSockets
 
@@ -35,8 +35,8 @@ Reverb implements the Pusher protocol rather than a raw WebSocket wire format. B
 Rather than passing messages directly between individual sockets, the protocol organizes connections around named channels and client events:
 
 - **Public channels** let any connected client subscribe without authorization and receive broadcast events, such as deployment notices or live scores.
-- **Private channels** (`private-*`) restrict user-specific updates, such as order status changes, to authorized subscribers. In Laravel, you [authorize a private channel](broadcasting.md#authorizing-subscriptions) with a single callback in `src/routes/channels.rs` that returns `true` or `false`.
-- **Presence channels** (`presence-*`) build on private channels by tracking which users are currently subscribed. Reverb sends each new subscriber the current member list and notifies other subscribers as members join or leave. You [authorize a presence channel](broadcasting.md#authorizing-subscriptions) in `src/routes/channels.rs` by returning the member's details, and track who is online with Echo's [`useEchoPresence`](broadcasting.md#public-and-presence-channels) hook.
+- **Private channels** (`private-*`) restrict user-specific updates, such as order status changes, to authorized subscribers. In Laravel, you [authorize a private channel](broadcasting.md#authorizing-subscriptions) with a single callback in `routes/channels.go` that returns `true` or `false`.
+- **Presence channels** (`presence-*`) build on private channels by tracking which users are currently subscribed. Reverb sends each new subscriber the current member list and notifies other subscribers as members join or leave. You [authorize a presence channel](broadcasting.md#authorizing-subscriptions) in `routes/channels.go` by returning the member's details, and track who is online with Echo's [`useEchoPresence`](broadcasting.md#public-and-presence-channels) hook.
 - **Cache channels** (`cache-*`, `private-cache-*`, and `presence-cache-*`) remember the most recent event published to the channel and replay it immediately when a new client subscribes.
 - **Client events** (`client-*`) let subscribed browsers send messages, such as typing indicators, to other subscribers on a private or presence channel directly through Reverb without making an HTTP request to your application. Send and receive them with Echo's [`whisper`](broadcasting.md#client-events) helpers.
 
@@ -45,11 +45,11 @@ Reverb doesn't need access to your database or sessions. When a browser subscrib
 <a name="installation"></a>
 ## Installation
 
-The local Reverb server is enabled through the optional `reverb` Go tooling feature, which is off by default so applications that don't run it don't compile its dependencies. Add `reverb` to the features your application already enables for `laravel-rust` in `Cargo.toml`:
+The local Reverb server is enabled through the optional `reverb` Go feature, which is off by default so applications that don't run it don't compile its dependencies. Add `reverb` to the features your application already enables for `laravel-go` in `go.mod`:
 
 ```toml
-[dependencies]
-laravel-rust = { version = "0.1", features = ["database-postgres", "redis", "sqs", "reverb"] }
+// go.mod
+require github.com/deonthomasgy/laravel-go/framework v0.1.0
 ```
 
 Enabling the `reverb` feature registers the `reverb:start` console command in your application. You need this feature only to run `reverb:start` locally. Publishing broadcasts to managed Reverb on [Laravel Cloud](https://laravel.com/cloud) works without it.
@@ -178,35 +178,36 @@ Each window starts when a connection sends its first message and lasts for `REVE
 <a name="serving-multiple-applications"></a>
 ### Serving multiple applications
 
-Environment variables configure one application, and that covers most projects. When you develop two applications side by side on your machine, such as a storefront and an admin dashboard, one local Reverb server can serve both if you register the second application in a `src/config/reverb.rs` [configuration file](configuration.md#config-files).
+Environment variables configure one application, and that covers most projects. When you develop two applications side by side on your machine, such as a storefront and an admin dashboard, one local Reverb server can serve both if you register the second application in a `config/reverb.go` [configuration file](configuration.md#config-files).
 
-Start from `Reverb::from_env(env)` to keep your primary application's environment settings, build each extra application with `App::new`, adjust any fields you need, and push it onto `reverb.apps`:
+Start from `reverb.FromEnv(env)` to keep your primary application's environment settings, build each extra application with `reverb.NewApp`, adjust any fields you need, and push it onto `reverb.apps`:
 
-```rust
-// src/config/reverb.rs
-use laravel::config::reverb::{App, ClientEvents, Reverb};
-use laravel::config::{self, Env};
+```go
+// config/reverb.go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/config"
+    "github.com/deonthomasgy/laravel-go/framework/reverb"
+)
 
-#[config::section]
-fn reverb(env: &Env) -> Reverb {
-    let mut reverb = Reverb::from_env(env);
+func Reverb(env *config.Env) reverb.Config {
+    cfg := reverb.FromEnv(env)
 
-    let mut admin = App::new(
-        env.require::<String>("ADMIN_REVERB_APP_ID"),
-        env.require::<String>("ADMIN_REVERB_APP_KEY"),
-        env.require::<String>("ADMIN_REVERB_APP_SECRET"),
-    );
+    admin := reverb.NewApp(
+        env.Require("ADMIN_REVERB_APP_ID"),
+        env.Require("ADMIN_REVERB_APP_KEY"),
+        env.Require("ADMIN_REVERB_APP_SECRET"),
+    )
 
-    admin.allowed_origins = vec!["admin.myapp.test".into()];
-    admin.client_events = ClientEvents::None;
+    admin.AllowedOrigins = []string{"admin.myapp.test"}
+    admin.ClientEvents = reverb.ClientEventsNone
 
-    reverb.apps.push(admin);
+    cfg.Apps = append(cfg.Apps, admin)
 
-    reverb
+    return cfg
 }
 ```
 
-Declare `mod reverb;` in `src/config/mod.rs` so your application loads the file.
+Declare `mod reverb;` in `config/config.go` so your application loads the file.
 
 <a name="running-the-server"></a>
 ## Running the server
@@ -214,7 +215,7 @@ Declare `mod reverb;` in `src/config/mod.rs` so your application loads the file.
 Once you enable the `reverb` feature and set your credentials in `.env`, start the local Reverb server using the `reverb:start` command:
 
 ```shell
-laravel reverb:start
+go run main.go reverb:start
 ```
 
 Reverb listens on `0.0.0.0:8080` by default and prints its WebSocket URL when it is ready. Press `Ctrl+C` to stop the server. Reverb closes open connections before exiting.
@@ -222,13 +223,13 @@ Reverb listens on `0.0.0.0:8080` by default and prints its WebSocket URL when it
 If you need a different host or port for a single run without changing `.env`, pass `--host` or `--port`:
 
 ```shell
-laravel reverb:start --host=127.0.0.1 --port=9000
+go run main.go reverb:start --host=127.0.0.1 --port=9000
 ```
 
 If your setup serves Reverb under a path prefix, pass `--path` to override `REVERB_SERVER_PATH` for that run:
 
 ```shell
-laravel reverb:start --path=/reverb
+go run main.go reverb:start --path=/reverb
 ```
 
 Because Laravel delivers broadcast events through your queue by default, run your web server and [queue worker](queues.md#running-the-worker) in another terminal alongside `laravel reverb:start`. Running [`laravel dev`](development.md#running-your-application-locally) starts the web server, queue worker, and Vite together.
@@ -239,7 +240,7 @@ Because Laravel delivers broadcast events through your queue by default, run you
 By default, Reverb prints only its startup address. When you troubleshoot a missed event or a failed subscription, pass `--debug` to watch live server activity:
 
 ```shell
-laravel reverb:start --debug
+go run main.go reverb:start --debug
 ```
 
 With `--debug` enabled, Reverb prints connections opening and closing, channel subscriptions and unsubscriptions, whispers, published events with their recipient counts, and protocol errors.

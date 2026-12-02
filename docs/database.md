@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Database
 
@@ -31,20 +31,20 @@
 - [Read and write connections](#read-and-write-connections)
     - [Preventing stale reads across requests](#preventing-stale-database-reads)
 - [Listening for queries](#query-diagnostics)
-- [Native SQLx access](#native-sqlx-access)
+- [Native database/sql access](#native-sqlx-access)
 - [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Almost every modern web application interacts with a database. Built on [SQLx](https://github.com/launchbadge/sqlx), Laravel provides first-party support for PostgreSQL, MySQL, MariaDB, and SQLite, whether you are working with raw SQL via `db::query!`, the fluent [query builder](queries.md), or [models](models.md).
+Almost every modern web application interacts with a database. Built on [database/sql](https://github.com/launchbadge/sqlx), Laravel provides first-party support for PostgreSQL, MySQL, MariaDB, and SQLite, whether you are working with raw SQL via `database.Query`, the fluent [query builder](queries.md), or [models](models.md).
 
 Most of your application's queries will go through models and the query builder. This guide walks through configuring your database connections, working with transactions and read replicas, and writing raw SQL when a query is clearest in SQL itself. To create and modify tables, see [migrations](migrations.md).
 
 <a name="configuration"></a>
 ## Configuration
 
-Database settings live in `src/config/database.rs`. New applications define a single `postgres` connection by default. Configure the default connection name with `DB_CONNECTION` and its connection string with `DATABASE_URL`:
+Database settings live in `config/database.go`. New applications define a single `postgres` connection by default. Configure the default connection name with `DB_CONNECTION` and its connection string with `DATABASE_URL`:
 
 ```ini
 DB_CONNECTION=postgres
@@ -56,11 +56,10 @@ Laravel selects the driver from the URL scheme: `postgres://`, `mysql://`, `mari
 <a name="drivers"></a>
 ### Drivers
 
-Each database driver is enabled via a Go tooling feature on `laravel-rust` so your application only compiles the drivers it uses. New applications enable `database-postgres` in `Cargo.toml`. To switch drivers or add another database engine, update the feature list in `Cargo.toml`:
+Each database driver is enabled via a Go feature on `laravel-go` so your application only compiles the drivers it uses. New applications enable `database-postgres` in `go.mod`. To switch drivers or add another database engine, update the feature list in `go.mod`:
 
 ```toml
-[dependencies]
-laravel-rust = { version = "0.1", features = ["database-postgres", "database-sqlite"] }
+require github.com/deonthomasgy/laravel-go v0.1.0
 ```
 
 | Feature | Databases |
@@ -69,12 +68,12 @@ laravel-rust = { version = "0.1", features = ["database-postgres", "database-sql
 | `database-mysql` | MySQL and MariaDB |
 | `database-sqlite` | SQLite |
 
-Without a driver feature, the `laravel::db` module doesn't exist, and the database session, cache, and queue drivers can't run.
+Without a driver feature, the `github.com/deonthomasgy/laravel-go/framework/database` module doesn't exist, and the database session, cache, and queue drivers can't run.
 
 <a name="sqlite"></a>
 ### SQLite
 
-SQLite keeps the entire database in a single file with no separate server to run, making it convenient for local development and small applications. To use it instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `Cargo.toml`, then configure your `.env` file:
+SQLite keeps the entire database in a single file with no separate server to run, making it convenient for local development and small applications. To use it instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `go.mod`, then configure your `.env` file:
 
 ```ini
 DB_CONNECTION=sqlite
@@ -92,23 +91,24 @@ DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc&journal_mode=wal&sync
 <a name="defining-more-connections"></a>
 ### Defining more connections
 
-When your application talks to more than one database, such as a separate reporting database, register additional named connections in `src/config/database.rs`. Start from `Database::from_env(env)` so your default connection continues to read `DB_CONNECTION`, `DATABASE_URL`, `DB_MAX_CONNECTIONS`, `DB_TIME_PRECISION`, and the [read and write](#read-and-write-connections) variables from the environment:
+When your application talks to more than one database, such as a separate reporting database, register additional named connections in `config/database.go`. Start from `database.ConfigFromEnv(env)` so your default connection continues to read `DB_CONNECTION`, `DATABASE_URL`, `DB_MAX_CONNECTIONS`, `DB_TIME_PRECISION`, and the [read and write](#read-and-write-connections) variables from the environment:
 
-```rust
-use laravel::config::database::{ConnectionConfig, Database};
-use laravel::config::{self, Env};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/config"
+    "github.com/deonthomasgy/laravel-go/framework/database"
+)
 
-#[config::section]
-fn database(env: &Env) -> Database {
-    let mut database = Database::from_env(env);
+func RegisterDatabase(env *config.Config) database.Config {
+    dbConfig := database.ConfigFromEnv(env)
 
-    database.add_connection(
+    dbConfig.AddConnection(
         "reporting",
-        ConnectionConfig::new(env.get("REPORTING_DATABASE_URL").unwrap_or_default())
-            .max_connections(20),
-    );
+        database.NewConnectionConfig(env.Get("REPORTING_DATABASE_URL")).
+            MaxConnections(20),
+    )
 
-    database
+    return dbConfig
 }
 ```
 
@@ -118,7 +118,7 @@ By default, each connection maintains a pool of up to 10 open connections. Under
 DB_MAX_CONNECTIONS=20
 ```
 
-For additional connections, chain `max_connections` on `ConnectionConfig`, as shown on `reporting` above. Queries wait up to 30 seconds to acquire a connection from the pool before returning an error. To adjust pool timeouts, call `acquire_timeout`, `idle_timeout`, or `max_lifetime` on `ConnectionConfig`, such as `.acquire_timeout(5.seconds())`.
+For additional connections, chain `MaxConnections` on `ConnectionConfig`, as shown on `reporting` above. Queries wait up to 30 seconds to acquire a connection from the pool before returning an error. To adjust pool timeouts, call `AcquireTimeout`, `IdleTimeout`, or `MaxLifetime` on `ConnectionConfig`, such as `.AcquireTimeout(5 * time.Second)`.
 
 Laravel opens connection pools lazily on the first query, so an unreachable database does not prevent your application from booting unless your own boot hooks query it.
 
@@ -127,7 +127,7 @@ To run a query on a named connection, see [Using multiple connections](#driver-n
 <a name="time-precision"></a>
 ### Time precision
 
-By default, each database connection stores timestamps, date-times, and times with microsecond precision (6 fractional digits of seconds), matching the maximum precision supported by PostgreSQL and MySQL. Before sending a time value to the database, Laravel truncates it to the connection's precision rather than letting the database round it, and the [schema builder's](schema.md#column-types) time columns use the same precision by default. That way, a row written at `laravel::now()` is never rounded forward into the future, so a query for records up to `laravel::now()` always finds it.
+By default, each database connection stores timestamps, date-times, and times with microsecond precision (6 fractional digits of seconds), matching the maximum precision supported by PostgreSQL and MySQL. Before sending a time value to the database, Laravel truncates it to the connection's precision rather than letting the database round it, and the [schema builder's](schema.md#column-types) time columns use the same precision by default. That way, a row written at `time.Now()` is never rounded forward into the future, so a query for records up to `time.Now()` always finds it.
 
 To store whole seconds instead, or any other precision from `0` to `6`, set `DB_TIME_PRECISION` in your `.env` file:
 
@@ -135,13 +135,13 @@ To store whole seconds instead, or any other precision from `0` to `6`, set `DB_
 DB_TIME_PRECISION=0
 ```
 
-For additional connections, chain `time_precision` on `ConnectionConfig` in `src/config/database.rs`:
+For additional connections, chain `TimePrecision` on `ConnectionConfig` in `config/database.go`:
 
-```rust
-database.add_connection(
+```go
+dbConfig.AddConnection(
     "legacy",
-    ConnectionConfig::new("mysql://app@10.0.0.5/legacy").time_precision(0),
-);
+    database.NewConnectionConfig("mysql://app@10.0.0.5/legacy").TimePrecision(0),
+)
 ```
 
 When customizing a column with `.precision(n)` in a migration, give it at least the connection's precision. A column with less precision than its connection causes the database to round incoming values instead of truncating them, while a column with higher precision still only receives values truncated to the connection's precision.
@@ -152,52 +152,57 @@ When customizing a column with `.precision(n)` in a migration, give it at least 
 <a name="typed-options-and-session-policy"></a>
 ### Driver options
 
-For TLS, Unix sockets, or other settings that don't fit in a URL, build the connection in `src/config/database.rs` from SQLx's options for your driver. `initialize` runs SQL each time the pool opens a new connection:
+For TLS, Unix sockets, or other settings that don't fit in a URL, build the connection in `config/database.go` from database/sql's options for your driver. `initialize` runs SQL each time the pool opens a new connection:
 
-```rust
-use laravel::config::database::{ConnectionConfig, Database};
-use laravel::config::{self, Env};
-use laravel::db::sqlx::postgres::{PgConnectOptions, PgSslMode};
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/config"
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/database/postgres"
+)
 
-#[config::section]
-fn database(env: &Env) -> Database {
-    let mut database = Database::from_env(env);
+func RegisterDatabase(env *config.Config) database.Config {
+    dbConfig := database.ConfigFromEnv(env)
 
-    let postgres = ConnectionConfig::postgres(
-        PgConnectOptions::new()
-            .host("db.internal")
-            .username("app")
-            .database("app")
-            .ssl_mode(PgSslMode::Require),
-    )
-    .initialize("SET search_path TO app, public");
+    pgConfig := database.PostgresConfig(
+        postgres.NewOptions().
+            Host("db.internal").
+            Username("app").
+            Database("app").
+            SSLMode(postgres.SSLRequire),
+    ).Initialize("SET search_path TO app, public")
 
-    database.add_connection("postgres", postgres);
+    dbConfig.AddConnection("postgres", pgConfig)
 
-    database
+    return dbConfig
 }
 ```
 
-`ConnectionConfig::mysql`, `ConnectionConfig::mariadb`, and `ConnectionConfig::sqlite` accept the same builder options. When replacing the default connection with driver options, chain `max_connections` or `time_precision` directly on the `ConnectionConfig` if you need a custom pool size or time precision.
+`database.MysqlConfig`, `database.MariadbConfig`, and `database.SqliteConfig` accept the same builder options. When replacing the default connection with driver options, chain `MaxConnections` or `TimePrecision` directly on the `ConnectionConfig` if you need a custom pool size or time precision.
 
 <a name="raw-queries"></a>
 ## Running queries
 
-Once your connection is configured, you may run queries with the `db::query!` macro. Write your SQL as usual, and wrap any Go variable in braces. The macro binds each one as a query parameter, so a variable can never inject SQL. This handler finds a user by the ID in the URL, and responds with a `404` when there's no such user:
+Once your connection is configured, you may run queries with the `database.Query` macro. Write your SQL as usual, and wrap any Go variable in braces. The macro binds each one as a query parameter, so a variable can never inject SQL. This handler finds a user by the ID in the URL, and responds with a `404` when there's no such user:
 
-```rust
-use laravel::db;
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "strconv"
+)
 
-pub async fn show(Params(id): Params<i64>) -> laravel::Result<String> {
-    let user = db::query!("SELECT id, name FROM users WHERE id = {id}")
-        .select_one()
-        .await?
-        .or_abort(404)?;
+func Show(request *httpx.Request) *httpx.Response {
+    id, _ := strconv.ParseInt(request.Params["id"], 10, 64)
 
-    let name: String = user.try_get("name")?;
+    user, err := database.Query("SELECT id, name FROM users WHERE id = ?", id).
+        SelectOne(request.Context())
+    if err != nil {
+        return httpx.JSONError(404, "User not found")
+    }
 
-    Ok(name)
+    name := user.GetString("name")
+    return httpx.Text(name)
 }
 ```
 
@@ -206,43 +211,54 @@ The macro runs the query on your default connection. It doesn't check the SQL ag
 <a name="running-a-select-query"></a>
 ### Running a select query
 
-`select` returns every matching row, and `select_one` returns the first, if there is one. Read a row's columns with `try_get`, by name or by zero-based position:
+`select` returns every matching row, and `SelectOne` returns the first, if there is one. Read a row's columns with `GetJSON`, by name or by zero-based position:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let active = true;
+active := true
 
-let users = db::query!("SELECT id, name FROM users WHERE active = {active}")
-    .select()
-    .await?;
+users, err := database.Query("SELECT id, name FROM users WHERE active = ?", active).
+    Select(ctx)
+if err != nil {
+    return err
+}
 
-for user in users {
-    let name: String = user.try_get("name")?;
+for _, user := range users {
+    name := user.GetString("name")
 }
 ```
 
-Most of the time you'll want rows as structs instead, as [Mapping rows to structs](#mapping-rows-to-structs) shows. When a query returns a single value, such as a count, `scalar` returns it directly. It returns `None` when there's no row:
+Most of the time you'll want rows as structs instead, as [Mapping rows to structs](#mapping-rows-to-structs) shows. When a query returns a single value, such as a count, `scalar` returns it directly. It returns `nil` when there's no row:
 
-```rust
-let count = db::query!("SELECT COUNT(*) FROM users").scalar::<i64>().await?.unwrap_or(0);
+```go
+import "context"
+
+func Example(ctx context.Context) any {
+var count int64
+_ = database.Query("SELECT COUNT(*) FROM users").Scalar(ctx, &count)
+
+return nil
+}
 ```
 
-When calling a stored procedure that returns multiple result sets, use `select_result_sets` to collect each set in order and read its `rows`:
+When calling a stored procedure that returns multiple result sets, use `SelectResultSets` to collect each set in order and read its `rows`:
 
-```rust
-let account_id = 42;
+```go
+accountID := 42
 
-let sets = db::query!("CALL account_summary({account_id})")
-    .select_result_sets()
-    .await?;
-
-for row in &sets[0].rows {
-    let balance: i64 = row.try_get("balance")?;
+sets, err := database.Query("CALL account_summary(?)", accountID).
+    SelectResultSets(ctx)
+if err != nil {
+    return err
 }
 
-for row in &sets[1].rows {
-    let invoice_id: i64 = row.try_get("id")?;
+for _, row := range sets[0].Rows {
+    balance := row.GetInt64("balance")
+}
+
+for _, row := range sets[1].Rows {
+    invoiceID := row.GetInt64("id")
 }
 ```
 
@@ -251,37 +267,34 @@ for row in &sets[1].rows {
 
 Use the `insert`, `update`, and `delete` methods to execute write statements against the database. Both `update` and `delete` return the number of rows affected by the query:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let (name, email) = ("Taylor", "taylor@example.com");
+name, email := "Taylor", "taylor@example.com"
 
-db::query!("INSERT INTO users (name, email) VALUES ({name}, {email})")
-    .insert()
-    .await?;
+database.Query("INSERT INTO users (name, email) VALUES (?, ?)", name, email).
+    Insert(ctx)
 
-let updated = db::query!("UPDATE users SET votes = 100 WHERE name = {name}")
-    .update()
-    .await?;
+updated, err := database.Query("UPDATE users SET votes = 100 WHERE name = ?", name).
+    Update(ctx)
 
-let deleted = db::query!("DELETE FROM users WHERE votes < 10").delete().await?;
+deleted, err := database.Query("DELETE FROM users WHERE votes < 10").
+    Delete(ctx)
 ```
 
 To get the new row's ID back, see [Returning inserted IDs and rows](#typed-and-bulk-returning-writes). For statements that return nothing, such as `DROP TABLE`, use `statement`:
 
-```rust
-db::query!("DROP TABLE users").statement().await?;
+```go
+database.Query("DROP TABLE users").Statement(ctx)
 ```
 
 To run multiple statements separated by semicolons, use `unprepared`. Because it sends the SQL directly as written without preparing it, it cannot bind values and returns an error if the query contains any captured variables:
 
-```rust
-db::query!(
-    "CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, message TEXT);
-     CREATE INDEX audit_logs_message_index ON audit_logs (message);"
-)
-.unprepared()
-.await?;
+```go
+database.Query(`
+    CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, message TEXT);
+    CREATE INDEX audit_logs_message_index ON audit_logs (message);
+`).Unprepared(ctx)
 ```
 
 <a name="captured-bindings"></a>
@@ -289,16 +302,15 @@ db::query!(
 
 A capture may name a variable or a field, such as `{email}`, `{user.id}`, or `{form.address.city}`. The macro borrows each one, so you can keep using your variables afterward. It accepts only names and fields, so compute anything else, such as a method call, into a variable first.
 
-To match against a list, spread a `Vec`, array, or slice with `{...name}`. It binds one parameter per item:
+To match against a list, spread a `[]T`, array, or slice with `{...name}`. It binds one parameter per item:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let roles = vec!["admin", "editor"];
+roles := []string{"admin", "editor"}
 
-let users = db::query!("SELECT * FROM users WHERE role IN ({...roles})")
-    .select()
-    .await?;
+users, err := database.Query("SELECT * FROM users WHERE role IN (?)", roles).
+    Select(ctx)
 ```
 
 An empty list returns an error without running the query, so check for one first when the list comes from input. Place captures outside SQL quotes and comments, and write a literal brace as `&#123;&#123;` or `&#125;&#125;`.
@@ -308,24 +320,27 @@ An empty list returns an error without running the query, so check for one first
 
 To insert a collection in one statement, expand it with `{...users(name, email)}`. The expansion writes one parenthesized row per item, binding the fields you list:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-struct NewUser {
-    name: String,
-    email: String,
+type NewUser struct {
+	Name  string
+	Email string
 }
 
-let users = vec![
-    NewUser { name: "Taylor".into(), email: "taylor@example.com".into() },
-    NewUser { name: "Jess".into(), email: "jess@example.com".into() },
-];
+func Example(ctx context.Context) error {
+	users := []NewUser{
+		{Name: "Taylor", Email: "taylor@example.com"},
+		{Name: "Jess", Email: "jess@example.com"},
+	}
 
-let inserted = db::query!("INSERT INTO users (name, email) VALUES {...users(name, email)}")
-    .insert()
-    .await?;
-
-let count = inserted.rows_affected();
+	result, err := database.Query("INSERT INTO users (name, email) VALUES ?", users).Insert(ctx)
+	if err != nil {
+		return err
+	}
+	_ = result.RowsAffected()
+	return nil
+}
 ```
 
 Put the expansion directly after `VALUES`, without parentheses around it. Each field is a parameter, and PostgreSQL and MySQL allow 65,535 parameters in one query, while SQLite allows 32,766. Insert a larger collection in chunks.
@@ -333,130 +348,147 @@ Put the expansion directly after `VALUES`, without parentheses around it. Each f
 <a name="mapping-rows-to-structs"></a>
 ### Mapping rows to structs
 
-To map rows into your own structs, derive `db::FromRow` and call `select_as` or `select_one_as`. Fields map to columns by name, and `#[db(rename = "...")]` maps a field to a column with another name:
+To map rows into your own structs, implementation `database.Row` and call `SelectTo` or `SelectOneTo`. Fields map to columns by name, and ``db:"value"` tag` maps a field to a column with another name:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-#[derive(Debug, db::FromRow)]
-struct Subscriber {
-    id: i64,
-    #[db(rename = "email_address")]
-    email: String,
-    nickname: Option<String>,
+type Subscriber struct {
+	ID       int64   `db:"id"`
+	Email    string  `db:"email_address"`
+	Nickname *string `db:"nickname"`
 }
 
-let id = 42;
+func Example(ctx context.Context) error {
+	id := 42
 
-let subscriber: Option<Subscriber> =
-    db::query!("SELECT id, email_address, nickname FROM subscribers WHERE id = {id}")
-        .select_one_as()
-        .await?;
+	var sub Subscriber
+	if err := database.Query("SELECT id, email_address, nickname FROM subscribers WHERE id = ?", id).
+		SelectOneAs(ctx, &sub); err != nil {
+		return err
+	}
 
-let subscribers = db::query!("SELECT id, email_address, nickname FROM subscribers")
-    .select_as::<Subscriber>()
-    .await?;
-```
-
-Mapping ignores extra columns. A missing column, or a NULL in a field that isn't an `Option`, returns an error. To read one column from every row, map each row to the column's type:
-
-```rust
-let ids = db::query!("SELECT id FROM users WHERE active").select_as::<i64>().await?;
-```
-
-`#[db(json)]` decodes a JSON column into any field that implements `Deserialize`. On an `Option` field, both SQL NULL and JSON `null` read as `None`:
-
-```rust
-#[derive(db::FromRow)]
-struct User {
-    id: i64,
-    #[db(json)]
-    roles: Vec<String>,
-    #[db(json)]
-    preferences: Option<serde_json::Value>,
+	var subscribers []Subscriber
+	return database.Query("SELECT id, email_address, nickname FROM subscribers").
+		SelectAs(ctx, &subscribers)
 }
 ```
 
-To map a column into a single-field wrapper struct, derive `Newtype`, which the [prelude](prelude.md) imports. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model](models.md) column:
+Mapping ignores extra columns. A missing column, or a NULL in a field that isn't an `*T`, returns an error. To read one column from every row, map each row to the column's type:
 
-```rust
-use laravel::db;
-use laravel::prelude::*;
+```go
+import "context"
 
-#[derive(Debug, Newtype)]
-struct Email(String);
+func Example(ctx context.Context) any {
+var ids []int64
+_ = database.Query("SELECT id FROM users WHERE active").SelectAs(ctx, &ids)
 
-#[derive(Debug, db::FromRow)]
-struct Subscriber {
-    id: i64,
-    email: Email,
+return nil
 }
 ```
 
-For custom conversions, such as parsing an IANA timezone name from a text column into a `TimeZone`, implement `db::Decode`. `index` is the column's zero-based position in the row, which you can pass to `row.try_get` to read the underlying database value:
+``db:"value,json"` tag` decodes a JSON column into any field that implements `Deserialize`. On an `*T` field, both SQL NULL and JSON `null` read as `nil`:
 
-```rust
-use laravel::db::{AnyRow, Decode};
-use laravel::time::tz::TimeZone;
+```go
+type User struct {
+    ID          int64           `db:"id"`
+    Roles       []string        `db:"roles,json"`
+    Preferences json.RawMessage `db:"preferences,json"`
+}
+```
 
-struct UserTimeZone(TimeZone);
+To map a column into a single-field wrapper struct, implementation `Newtype`, which the [prelude](prelude.md) imports. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model](models.md) column:
 
-impl Decode for UserTimeZone {
-    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
-        let name: String = row.try_get(index)?;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-        Ok(Self(TimeZone::get(&name)?))
+type Email string
+
+type Subscriber struct {
+    ID    int64 `db:"id"`
+    Email Email `db:"email"`
+}
+```
+
+For custom conversions, such as parsing an IANA timezone name from a text column into a `TimeZone`, implement `database.Scanner`. `index` is the column's zero-based position in the row, which you can pass to `row.Get` to read the underlying database value:
+
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/time/tz"
+)
+
+type UserTimeZone struct {
+    tz.TimeZone
+}
+
+func (u *UserTimeZone) Scan(value any) error {
+    name, ok := value.(string)
+    if !ok {
+        return database.ErrInvalidType
     }
+    zone, err := tz.Get(name)
+    if err != nil {
+        return err
+    }
+    u.TimeZone = zone
+    return nil
 }
 ```
 
 <a name="typed-and-bulk-returning-writes"></a>
 ### Returning inserted IDs and rows
 
-To retrieve the ID of a newly inserted row, call `insert_returning_id`. Include a `RETURNING id` clause on PostgreSQL and SQLite; on MySQL and MariaDB, omit the clause and Laravel automatically reads the auto-increment ID:
+To retrieve the ID of a newly inserted row, call `InsertReturningID`. Include a `RETURNING id` clause on PostgreSQL and SQLite; on MySQL and MariaDB, omit the clause and Laravel automatically reads the auto-increment ID:
 
-```rust
-use laravel::db;
+```go
+import "context"
 
-let name = "Taylor";
+import "github.com/deonthomasgy/laravel-go/framework/database"
+func Example(ctx context.Context) any {
+name := "Taylor"
 
-let id: Option<i64> = db::query!("INSERT INTO users (name) VALUES ({name}) RETURNING id")
-    .insert_returning_id()
-    .await?;
+var id *int64
+_ = database.Query("INSERT INTO users (name) VALUES (?) RETURNING id", name).InsertReturningID(ctx, &id)
+
+return nil
+}
 ```
 
-To get whole rows back from a write, write a `RETURNING` clause and use one of the returning methods. The `_as` methods map the rows with `db::FromRow`:
+To get whole rows back from a write, write a `RETURNING` clause and use one of the returning methods. The `To` methods map the rows with `database.Row`:
 
-```rust
-#[derive(db::FromRow)]
-struct User {
-    id: i64,
-    name: String,
+```go
+import "context"
+
+func Example(ctx context.Context) any {
+type User struct {
+    ID   int64  `db:"id"`
+    Name string `db:"name"`
 }
 
-let (id, name) = (42, "Taylor Otwell");
+id, name := 42, "Taylor Otwell"
 
-let user = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING id, name")
-    .update_returning_as::<User>()
-    .await?;
+var user User
+_ = database.Query("UPDATE users SET name = ? WHERE id = ? RETURNING id, name", name, id).
+    UpdateReturningAs(ctx, &user)
+
+return nil
+}
 ```
 
-| Statement | First row, as `Option<T>` | Every row, as `Vec<T>` |
+| Statement | First row, as `*T` | Every row, as `[]T` |
 | --- | --- | --- |
-| `INSERT` | `insert_returning_as` | `insert_returning_all_as` |
-| `UPDATE` | `update_returning_as` | `update_returning_all_as` |
-| `DELETE` | `delete_returning_as` | `delete_returning_all_as` |
+| `INSERT` | `InsertReturningTo` | `InsertReturningAllTo` |
+| `UPDATE` | `UpdateReturningTo` | `UpdateReturningAllTo` |
+| `DELETE` | `DeleteReturningTo` | `DeleteReturningAllTo` |
 
-Each method also has a raw variant without the `_as` suffix, such as `insert_returning` or `update_returning_all`, which returns `AnyRow` values you can read with `try_get`:
+Each method also has a raw variant without the `To` suffix, such as `InsertReturning` or `UpdateReturningAll`, which returns `AnyRow` values you can read with `GetJSON`:
 
-```rust
-if let Some(row) = db::query!(
-    "UPDATE users SET name = {name} WHERE id = {id} RETURNING id, name"
-)
-.update_returning()
-.await?
-{
-    let updated_name: String = row.try_get("name")?;
+```go
+row, err := database.Query("UPDATE users SET name = ? WHERE id = ? RETURNING id, name", name, id).
+    UpdateReturning(ctx)
+if err == nil && row != nil {
+    updatedName := row.GetString("name")
 }
 ```
 
@@ -465,250 +497,270 @@ PostgreSQL and SQLite support `RETURNING` on `INSERT`, `UPDATE`, and `DELETE`, M
 <a name="json-collections-and-identifiers"></a>
 ### JSON columns
 
-To store a custom Go type as JSON, derive `db::Json` alongside Serde's traits. Bind it in queries as a standard parameter and read it back with `try_get` or as a `FromRow` field:
+To store a custom Go type as JSON, implementation `database.JSON` alongside encoding/json's traits. Bind it in queries as a standard parameter and read it back with `GetJSON` or as a `FromRow` field:
 
-```rust
-use laravel::db;
-use laravel::prelude::*;
-use serde::{Deserialize, Serialize};
+```go
+import (
+	"context"
 
-#[derive(Serialize, Deserialize, db::Json)]
-struct Preferences {
-    theme: String,
-    notifications: bool,
+	"github.com/deonthomasgy/laravel-go/framework/database"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+)
+
+type Preferences struct {
+	Theme         string `json:"theme"`
+	Notifications bool   `json:"notifications"`
 }
 
-let id = 42;
-let preferences = Preferences { theme: "dark".into(), notifications: true };
+func Example(ctx context.Context) error {
+	id := 42
+	prefs := Preferences{Theme: "dark", Notifications: true}
 
-db::query!("UPDATE users SET preferences = {preferences} WHERE id = {id}")
-    .update()
-    .await?;
+	if err := database.Query("UPDATE users SET preferences = ? WHERE id = ?", database.JSON(prefs), id).Update(ctx); err != nil {
+		return err
+	}
 
-let row = db::query!("SELECT preferences FROM users WHERE id = {id}")
-    .select_one()
-    .await?
-    .or_abort(404)?;
+	row, err := database.Query("SELECT preferences FROM users WHERE id = ?", id).SelectOne(ctx)
+	if err != nil {
+		return httpx.JSONError(404, "Not Found")
+	}
 
-let preferences: Preferences = row.try_get("preferences")?;
+	var preferences Preferences
+	row.Scan("preferences", database.JSON(&preferences))
+	return nil
+}
 ```
 
-A `Vec` or other collection captured as `{roles}` binds as a single JSON value, while `{...roles}` spreads it into one parameter per item. PostgreSQL and MySQL store JSON in native JSON columns, and SQLite stores it as text.
+A `[]T` or other collection captured as `{roles}` binds as a single JSON value, while `{...roles}` spreads it into one parameter per item. PostgreSQL and MySQL store JSON in native JSON columns, and SQLite stores it as text.
 
 <a name="enums-and-ip-addresses"></a>
 ### Enums, UUIDs, and IP addresses
 
-To store an enum without fields as text, derive `Enum`, which the [prelude](prelude.md) imports. It uses the same names as Serde, so `#[serde(rename_all)]` and `#[serde(rename)]` decide what's stored:
+To store an enum without fields as text, implementation `Enum`, which the [prelude](prelude.md) imports. It uses the same names as encoding/json, so ``json:"snake_case"` tag` and ``json:"name"` tag` decide what's stored:
 
-```rust
-use laravel::db;
-use laravel::prelude::*;
-use serde::{Deserialize, Serialize};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-#[derive(Serialize, Deserialize, Enum)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    PendingReview,
-    Active,
-}
+type Status string
 
-let id = 42;
-let status = Status::PendingReview;
-
-db::query!("UPDATE posts SET status = {status} WHERE id = {id}")
-    .update()
-    .await?;
-```
-
-This stores `pending_review`. Reading a string that matches no variant returns an error. For enums whose variants hold data, derive `db::Json` instead and store them in a JSON column such as `table.json("payment_method")` or `table.jsonb("payment_method")`:
-
-```rust
-use laravel::db;
-use serde::{Deserialize, Serialize};
-
-#[derive(Serialize, Deserialize, db::Json)]
-enum PaymentMethod {
-    Card { last4: String },
-    BankTransfer,
-}
-
-let id = 42;
-let method = PaymentMethod::Card { last4: "4242".into() };
-
-db::query!("UPDATE orders SET payment_method = {method} WHERE id = {id}")
-    .update()
-    .await?;
-```
-
-For UUIDs and ULIDs, use `laravel::str::Uuid` and `laravel::str::Ulid`. A `Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does:
-
-```rust
-use std::net::IpAddr;
-
-use laravel::db;
-use laravel::str::{self, Ulid, Uuid};
-
-let id: Uuid = str::uuid();
-let trace_id: Ulid = str::ulid();
-let ip_address: IpAddr = "203.0.113.7".parse()?;
-
-db::query!(
-    "INSERT INTO logins (id, trace_id, ip_address) VALUES ({id}, {trace_id}, {ip_address})"
+const (
+	StatusPendingReview Status = "pending_review"
+	StatusActive        Status = "active"
 )
-.insert()
-.await?;
+
+func Example(ctx context.Context) error {
+	id := 42
+	status := StatusPendingReview
+	return database.Query("UPDATE posts SET status = ? WHERE id = ?", status, id).Update(ctx)
+}
+```
+
+This stores `status_pending_review`. Reading a string that matches no variant returns an error. For enums whose variants hold data, implementation `database.JSON` instead and store them in a JSON column such as `table.JSON("payment_method")` or `table.JSONB("payment_method")`:
+
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
+
+type PaymentMethod struct {
+	Type  string `json:"type"`
+	Last4 string `json:"last4,omitempty"`
+}
+
+func Example(ctx context.Context) error {
+	id := 42
+	method := PaymentMethod{Type: "card", Last4: "4242"}
+	return database.Query("UPDATE orders SET payment_method = ? WHERE id = ?", database.JSON(method), id).Update(ctx)
+}
+```
+
+For UUIDs and ULIDs, use `uuid.UUID` and `ulid.ULID`. A `Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does:
+
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/str"
+    "net"
+)
+
+id := str.UUID()
+traceID := str.ULID()
+ipAddress := net.ParseIP("203.0.113.7")
+
+database.Query("INSERT INTO logins (id, trace_id, ip_address) VALUES (?, ?, ?)", id, traceID, ipAddress).
+    Insert(ctx)
 ```
 
 <a name="dates-and-timestamps"></a>
 ### Dates and timestamps
 
-Dates and times use the types in [`laravel::time`](time.md):
+Dates and times use the types in [`github.com/deonthomasgy/laravel-go/framework/time`](time.md):
 
-```rust
-use laravel::db;
-use laravel::prelude::*;
-use laravel::time::Timestamp;
-use laravel::time::civil::Date;
+```go
+import (
+	"context"
+	"time"
 
-let id = 42;
-let ships_on: Date = "2026-11-20".parse()?;
-let paid_at = laravel::now().timestamp();
+	"github.com/deonthomasgy/laravel-go/framework/database"
+	"github.com/deonthomasgy/laravel-go/framework/time/civil"
+)
 
-db::query!("UPDATE orders SET ships_on = {ships_on}, paid_at = {paid_at} WHERE id = {id}")
-    .update()
-    .await?;
+func Example(ctx context.Context) error {
+	id := 42
+	shipsOn, _ := civil.ParseDate("2026-11-20")
+	paidAt := time.Now()
 
-let order = db::query!("SELECT ships_on, paid_at FROM orders WHERE id = {id}")
-    .select_one()
-    .await?
-    .or_abort(404)?;
+	if err := database.Query("UPDATE orders SET ships_on = ?, paid_at = ? WHERE id = ?", shipsOn, paidAt, id).Update(ctx); err != nil {
+		return err
+	}
+	row, err := database.Query("SELECT ships_on, paid_at FROM orders WHERE id = ?", id).SelectOne(ctx)
+	if err != nil {
+		return err
+	}
 
-let paid_at: Option<Timestamp> = order.try_get("paid_at")?;
+	var paidAtOut *time.Time
+	row.Scan("paid_at", &paidAtOut)
+	return nil
+}
 ```
 
 | Go type | What it holds | PostgreSQL | MySQL | SQLite |
 | --- | --- | --- | --- | --- |
-| `time::civil::Date` | A calendar date | `DATE` | `DATE` | Text |
-| `time::civil::Time` | A time of day | `TIME` | `TIME` | Text |
-| `time::civil::DateTime` | A date and time, without a timezone | `TIMESTAMP` | `DATETIME` | Text |
-| `time::Timestamp` | An instant | `TIMESTAMPTZ` or `TIMESTAMP` | `TIMESTAMP` or `DATETIME` | Text |
+| `time.Date` | A calendar date | `DATE` | `DATE` | Text |
+| `time.Time` | A time of day | `TIME` | `TIME` | Text |
+| `time.DateTime` | A date and time, without a timezone | `TIMESTAMP` | `DATETIME` | Text |
+| `time.Timestamp` | An instant | `TIMESTAMPTZ` or `TIMESTAMP` | `TIMESTAMP` or `DATETIME` | Text |
 
 Laravel stores times in UTC, so a `Timestamp` field reads the schema builder's `timestamps()` columns on every database, even though some of those columns have no timezone.
 
 <a name="decimals"></a>
 ### Decimals
 
-For exact decimals such as prices or account balances, use `laravel::numeric::Decimal` rather than floating-point numbers:
+For exact decimals such as prices or account balances, use `numeric.Decimal` rather than floating-point numbers:
 
-```rust
-use laravel::db;
-use laravel::numeric::Decimal;
-use laravel::prelude::*;
+```go
+import (
+	"context"
 
-let id = 42;
-let subtotal: Decimal = "149.99".parse()?;
-let tax: Decimal = "12.37".parse()?;
-let total = (&subtotal + &tax).round(2);
+	"github.com/deonthomasgy/laravel-go/framework/database"
+	"github.com/shopspring/decimal"
+)
 
-db::query!("UPDATE orders SET total = {total} WHERE id = {id}")
-    .update()
-    .await?;
+func Example(ctx context.Context) error {
+	id := 42
+	subtotal, _ := decimal.NewFromString("149.99")
+	tax, _ := decimal.NewFromString("12.37")
+	total := subtotal.Add(tax).Round(2)
 
-let order = db::query!("SELECT total FROM orders WHERE id = {id}")
-    .select_one()
-    .await?
-    .or_abort(404)?;
+	if err := database.Query("UPDATE orders SET total = ? WHERE id = ?", total, id).Update(ctx); err != nil {
+		return err
+	}
+	row, err := database.Query("SELECT total FROM orders WHERE id = ?", id).SelectOne(ctx)
+	if err != nil {
+		return err
+	}
 
-let total: Decimal = order.try_get("total")?;
+	var totalOut decimal.Decimal
+	row.Scan("total", &totalOut)
+	return nil
+}
 ```
 
-`Decimal` supports standard arithmetic (`+`, `-`, `*`, `/`), comparisons, and rounding helpers such as `.round(2)` and `.with_scale(2)`. Borrow operands like `&subtotal + &tax` when you want to reuse them afterward.
+`Decimal` supports standard arithmetic (`+`, `-`, `*`, `/`), comparisons, and rounding helpers such as `.round(2)` and `.Round(2)`. Borrow operands like `&subtotal + &tax` when you want to reuse them afterward.
 
 `Decimal` maps to `NUMERIC` on PostgreSQL, `DECIMAL` on MySQL, and `NUMERIC` or text on SQLite. Parse decimals from strings rather than floats so they preserve every digit. Because SQLite has no native exact decimal type and stores fractional `NUMERIC` values as floating-point numbers (roughly 15 digits of precision), store higher-precision decimals in a text column on SQLite.
 
 <a name="scalars-streaming-and-multiple-results"></a>
 ### Streaming results
 
-`select` loads every matching row into memory at once, which can exhaust memory when processing large tables such as a full subscriber list. To process rows one at a time, call `each` with an async closure; iteration stops immediately on the first error:
+`select` loads every matching row into memory at once, which can exhaust memory when processing large tables such as a full subscriber list. To process rows one at a time, call `each` with an asynchronous closure; iteration stops immediately on the first error:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-db::query!("SELECT email FROM subscribers").each(async |row| {
-    let email: String = row.try_get("email")?;
+database.Query("SELECT email FROM subscribers").Each(ctx, func(row database.Row) error {
+    email := row.GetString("email")
 
     // Send the newsletter...
 
-    Ok(())
-}).await?;
+    return nil
+})
 ```
 
 `each` keeps a connection from the pool until it finishes, so keep slow work out of the closure. The closure can't change variables outside it. To collect rows, keep a running total, or stop early, use `cursor`, which returns a stream of rows:
 
-```rust
-use laravel::db;
-use laravel::stream::TryStreamExt;
+```go
+import "context"
 
-let mut cursor = db::query!("SELECT id, email FROM subscribers ORDER BY id").cursor();
-let mut sent = 0;
+import "github.com/deonthomasgy/laravel-go/framework/database"
+func Example(ctx context.Context) any {
+cursor, err := database.Query("SELECT id, email FROM subscribers ORDER BY id").Cursor(ctx)
+var sent int
 
-while let Some(row) = cursor.try_next().await? {
-    let email: String = row.try_get("email")?;
+for cursor.Next() {
+    var email string
+    cursor.Scan("email", &email)
 
     // Send the newsletter...
 
-    sent += 1;
+    sent++
+}
+
+return nil
 }
 ```
 
-To map each streamed row directly into a struct deriving `db::FromRow`, use `cursor_as`:
+To map each streamed row directly into a struct implementing `database.Row`, use `CursorTo`:
 
-```rust
-use laravel::db;
-use laravel::stream::TryStreamExt;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-#[derive(db::FromRow)]
-struct Subscriber {
-    id: i64,
-    email: String,
+type Subscriber struct {
+	ID    int64  `db:"id"`
+	Email string `db:"email"`
 }
 
-let mut cursor = db::query!("SELECT id, email FROM subscribers ORDER BY id")
-    .cursor_as::<Subscriber>();
+func Example(ctx context.Context) {
+	cursor, _ := database.Query("SELECT id, email FROM subscribers ORDER BY id").CursorAs(ctx, Subscriber{})
 
-while let Some(subscriber) = cursor.try_next().await? {
-    tracing::info!(id = subscriber.id, email = %subscriber.email, "Processing subscriber");
+	for cursor.Next() {
+		var subscriber Subscriber
+		cursor.ScanAs(&subscriber)
+		logger.Info("Processing subscriber", "id", subscriber.ID, "email", subscriber.Email)
+	}
 }
 ```
 
 <a name="metadata-errors-and-escaping"></a>
 ### Handling errors
 
-Query failures return standard `laravel::Error` values, so propagating them with `?` from a handler produces a `500` response. Each error message includes the database error, connection name, driver, and SQL query, such as `no such table: subscribers (Connection: primary, Driver: SQLite, SQL: INSERT INTO subscribers (email) VALUES (?))`. Bound values are omitted from the message, and the error tracks the call site that built the query. To handle specific constraint failures, such as a duplicate email address, inspect the error with `db::is_unique_violation`:
+Query failures return standard `error` values, so propagating them by returning the error from a handler produces a `500` response. Each error message includes the database error, connection name, driver, and SQL query, such as `no such table: subscribers (Connection: primary, Driver: SQLite, SQL: INSERT INTO subscribers (email) VALUES (?))`. Bound values are omitted from the message, and the error tracks the call site that built the query. To handle specific constraint failures, such as a duplicate email address, inspect the error with `database.IsUniqueViolation`:
 
-```rust
-use laravel::db;
-use laravel::prelude::*;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/validation"
+)
 
-#[laravel::input]
-#[validate(anyone)]
-pub struct Subscribe {
-    #[validate(required, email)]
-    email: String,
+type SubscribeRequest struct {
+    Email string `validate:"required,email"`
 }
 
-pub async fn subscribe(
-    Valid(Subscribe { email }): Valid<Subscribe>,
-) -> laravel::Result<Redirect> {
-    match db::query!("INSERT INTO subscribers (email) VALUES ({email})").insert().await {
-        Ok(_) => {}
-        Err(error) if db::is_unique_violation(&error) => {
-            // Already subscribed...
-        }
-        Err(error) => return Err(error),
+func Subscribe(request *httpx.Request) *httpx.Response {
+    var input SubscribeRequest
+    if err := validation.Validate(request, &input); err != nil {
+        return httpx.JSONError(422, err)
     }
 
-    Ok(Redirect::back())
+    err := database.Query("INSERT INTO subscribers (email) VALUES (?)", input.Email).Insert(request.Context())
+    if err != nil {
+        if database.IsUniqueViolation(err) {
+            // Already subscribed...
+        } else {
+            return httpx.JSONError(500, err)
+        }
+    }
+
+    return httpx.RedirectBack()
 }
 ```
 
@@ -716,87 +768,70 @@ Laravel provides helpers to classify common database errors across PostgreSQL, M
 
 | Helper | Matches |
 | --- | --- |
-| `db::is_unique_violation(&error)` | Unique or primary key constraint violation |
-| `db::is_foreign_key_violation(&error)` | Foreign key constraint violation |
-| `db::is_check_violation(&error)` | `CHECK` constraint violation |
-| `db::is_lost_connection(&error)` | Dropped connection, server restart, or failed-over read-only primary |
+| `database.IsUniqueViolation(err)` | Unique or primary key constraint violation |
+| `database.IsForeignKeyViolation(err)` | Foreign key constraint violation |
+| `database.IsCheckViolation(err)` | `CHECK` constraint violation |
+| `database.IsLostConnection(err)` | Dropped connection, server restart, or failed-over read-only primary |
 
 <a name="transactions"></a>
 ## Transactions
 
-When transferring funds between two accounts, both updates must succeed or fail together. Use `db::transaction` to run an async closure inside a database transaction on the default connection; Laravel commits automatically when the closure returns `Ok` and rolls back on error:
+When transferring funds between two accounts, both updates must succeed or fail together. Use `database.Transaction` to run an asynchronous closure inside a database transaction on the default connection; Laravel commits automatically when the closure returns `Ok` and rolls back on error:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let (from, to, amount) = (1_i64, 2_i64, 25_i64);
+from, to, amount := int64(1), int64(2), int64(25)
 
-db::transaction(async |tx| {
-    db::query!(tx, "UPDATE accounts SET balance = balance - {amount} WHERE id = {from}")
-        .update()
-        .await?;
+database.Transaction(ctx, func(tx database.Queryable) error {
+    _, err := database.QueryWith(tx, "UPDATE accounts SET balance = balance - ? WHERE id = ?", amount, from).Update(ctx)
+    if err != nil { return err }
 
-    db::query!(tx, "UPDATE accounts SET balance = balance + {amount} WHERE id = {to}")
-        .update()
-        .await?;
-
-    Ok(())
+    _, err = database.QueryWith(tx, "UPDATE accounts SET balance = balance + ? WHERE id = ?", amount, to).Update(ctx)
+    return err
 })
-.await?;
 ```
 
-The closure may borrow your variables and return a value, which `db::transaction` returns after the commit:
+The closure may borrow your variables and return a value, which `database.Transaction` returns after the commit:
 
-```rust
-let order_id: i64 = db::transaction(async |tx| {
-    let order_id = db::query!(
-        tx,
-        "INSERT INTO orders (user_id, total) VALUES ({user_id}, {total}) RETURNING id"
-    )
-        .insert_returning_id()
-        .await?
-        .expect("inserted order ID");
+```go
+orderID, err := database.TransactionReturning(ctx, func(tx database.Queryable) (int64, error) {
+    id, err := database.QueryWith(tx, "INSERT INTO orders (user_id, total) VALUES (?, ?) RETURNING id", userID, total).
+        InsertReturningID(ctx)
+    if err != nil { return 0, err }
 
-    db::query!(tx, "INSERT INTO order_items (order_id, sku) VALUES ({order_id}, {sku})")
-        .insert()
-        .await?;
-
-    Ok(order_id)
+    _, err = database.QueryWith(tx, "INSERT INTO order_items (order_id, sku) VALUES (?, ?)", id, sku).Insert(ctx)
+    return id, err
 })
-.await?;
 ```
 
-To run a transaction on another connection, call `transaction` on that connection: `db::connection("reporting")?.transaction(async |tx| { .. })`.
+To run a transaction on another connection, call `transaction` on that connection: `database.Connection("reporting").Transaction(ctx, func(tx database.Queryable) { value })`.
 
-Inside the closure, every query on the transaction's connection joins the transaction, even queries that don't go through `tx`. A helper function can run a plain `db::query!` or a model query and still see uncommitted rows, and its writes roll back with yours. The database session, cache, and queue stores, the `unique` and `exists` [validation rules](validation.md#database-records), and awaited listeners all participate in the active transaction.
+Inside the closure, every query on the transaction's connection joins the transaction, even queries that don't go through `tx`. A helper function can run a plain `database.Query` or a model query and still see uncommitted rows, and its writes roll back with yours. The database session, cache, and queue stores, the `unique` and `exists` [validation rules](validation.md#database-records), and awaited listeners all participate in the active transaction.
 
-Calling `db::transaction` inside another transaction's closure creates a savepoint. When the inner closure fails, only its writes roll back, and the outer transaction carries on. A function may wrap its own writes in `db::transaction`, and it works the same whether or not you call it inside your transaction.
+Calling `database.Transaction` inside another transaction's closure creates a savepoint. When the inner closure fails, only its writes roll back, and the outer transaction carries on. A function may wrap its own writes in `database.Transaction`, and it works the same whether or not you call it inside your transaction.
 
 A few queries behave differently inside a transaction:
 
-- A query from a task started with `task::spawn` fails, because the task could outlive the transaction. Await the work inside the transaction instead, or start it after the commit.
-- To write something that must survive a rollback, such as an audit entry, run it on `db::default_connection()?.outside_transaction()`.
+- A query from a task started with `go func()` fails, because the task could outlive the transaction. Await the work inside the transaction instead, or start it after the commit.
+- To write something that must survive a rollback, such as an audit entry, run it on `database.DefaultConnection().OutsideTransaction()`.
 - On MySQL and SQLite, a query inside an `each` closure fails, because the cursor holds the transaction's connection. Read the rows with `select` first.
 - MySQL commits the transaction when it runs a statement that changes a table, such as `CREATE TABLE`, so keep schema changes out of transactions.
 
 <a name="retrying-concurrency-failures"></a>
 ### Handling deadlocks
 
-Under high concurrency, two transactions can deadlock and cause the database to abort one of them. `transaction_with_attempts` retries the closure automatically when a deadlock or MySQL/SQLite lock wait timeout occurs, up to the total number of attempts specified:
+Under high concurrency, two transactions can deadlock and cause the database to abort one of them. `TransactionWithAttempts` retries the closure automatically when a deadlock or MySQL/SQLite lock wait timeout occurs, up to the total number of attempts specified:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let id = 42_i64;
+id := int64(42)
 
-db::transaction_with_attempts(3, async |tx| {
-    db::query!(tx, "UPDATE accounts SET balance = balance + 1 WHERE id = {id}")
-        .update()
-        .await?;
-
-    Ok(())
+database.TransactionWithAttempts(ctx, 3, func(tx database.Queryable) error {
+    _, err := database.QueryWith(tx, "UPDATE accounts SET balance = balance + 1 WHERE id = ?", id).Update(ctx)
+    return err
 })
-.await?;
 ```
 
 Each attempt runs a fresh copy of the closure, so the closure must be `Clone`. It may borrow your variables, but not change them. Other errors, such as a constraint violation, don't retry. Keep side effects that can't run twice, such as sending an email, out of the closure, and register them as [after-commit work](#after-commit-work-from-business-logic) instead.
@@ -804,157 +839,144 @@ Each attempt runs a fresh copy of the closure, so the closure must be `Clone`. I
 <a name="after-commit-work-from-business-logic"></a>
 ### After-commit work
 
-Some work should happen only once the data it describes is committed, such as sending an order confirmation. `db::after_commit` registers that work from anywhere inside a transaction, without passing the transaction around. This function records an order, and logs it once the order is committed:
+Some work should happen only once the data it describes is committed, such as sending an order confirmation. `database.AfterCommit` registers that work from anywhere inside a transaction, without passing the transaction around. This function records an order, and logs it once the order is committed:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-pub async fn place_order(user_id: i64, total: i64) -> laravel::Result<()> {
-    db::query!("INSERT INTO orders (user_id, total) VALUES ({user_id}, {total})")
-        .insert()
-        .await?;
+func PlaceOrder(ctx context.Context, userID, total int64) error {
+	_, err := database.Query("INSERT INTO orders (user_id, total) VALUES (?, ?)", userID, total).Insert(ctx)
+	if err != nil {
+		return err
+	}
 
-    db::after_commit(async move || {
-        tracing::info!(user_id, "Order placed");
-
-        Ok(())
-    })
-    .await
+	return database.AfterCommit(ctx, func() error {
+		logger.Info("Order placed", "user_id", userID)
+		return nil
+	})
 }
 
-db::transaction(async |_| place_order(1, 4_999).await).await?;
+func Example(ctx context.Context) error {
+	return database.Transaction(ctx, func(tx *database.Tx) error {
+		return PlaceOrder(database.WithTx(ctx, tx), 1, 4999)
+	})
+}
 ```
 
 When no transaction is active, the callback runs immediately. If the transaction rolls back, Laravel discards it. Inside a nested savepoint, the callback waits until the outermost transaction commits.
 
-The callback runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the callback fails, `db::transaction` returns an `AfterCommitError`, while the committed data remains saved.
+The callback runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `func()`. If the callback fails, `database.Transaction` returns an `AfterCommitError`, while the committed data remains saved.
 
-After-commit callbacks are held in memory, so they are lost if the process stops before they run. For durable follow-up work, [dispatch a queued job](queues.md) instead. Jobs dispatched inside a transaction automatically wait for the commit, and so do [events](events.md#database-transactions), except for listeners marked `at_dispatch`.
+After-commit callbacks are held in memory, so they are lost if the process stops before they run. For durable follow-up work, [dispatch a queued job](queues.md) instead. Jobs dispatched inside a transaction automatically wait for the commit, and so do [events](events.md#database-transactions), except for listeners marked `at dispatch`.
 
 <a name="managing-a-transaction-yourself"></a>
 ### Managing a transaction yourself
 
-`db::transaction` commits and rolls back for you, and it's the right choice for most code. When you need to decide yourself when to commit or roll back, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
+`database.Transaction` commits and rolls back for you, and it's the right choice for most code. When you need to decide yourself when to commit or roll back, call `database.Begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let mut transaction = db::begin().await?;
+tx, _ := database.Begin(ctx)
 
-db::query!(transaction, "INSERT INTO notes (body) VALUES ('Keep this note')")
-    .insert()
-    .await?;
+database.QueryWith(tx, "INSERT INTO notes (body) VALUES ('Keep this note')").Insert(ctx)
 
-let mut savepoint = transaction.begin().await?;
+sp, _ := tx.Begin(ctx)
+database.QueryWith(sp, "INSERT INTO notes (body) VALUES ('Discard this note')").Insert(ctx)
 
-db::query!(savepoint, "INSERT INTO notes (body) VALUES ('Discard this note')")
-    .insert()
-    .await?;
-
-savepoint.rollback().await?;
-
-transaction.commit().await?;
+sp.Rollback(ctx)
+tx.Commit(ctx)
 ```
 
-Dropping a transaction you haven't committed rolls it back. Queries that don't go through the transaction, and `db::after_commit`, join it only inside `transaction.scope(async |tx| { .. })`.
+Dropping a transaction you haven't committed rolls it back. Queries that don't go through the transaction, and `database.AfterCommit`, join it only inside `tx.Scope(func(tx database.Queryable) { value })`.
 
 <a name="driver-neutral-connections"></a>
 ## Using multiple connections
 
-`db::query!` runs on your default connection. To run a query on another, look the connection up by name with `db::connection` and pass it before the SQL:
+`database.Query` runs on your default connection. To run a query on another, look the connection up by name with `database.Connection` and pass it before the SQL:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let reporting = db::connection("reporting")?;
-let month = "2026-10";
+reporting := database.Connection("reporting")
+month := "2026-10"
 
-let totals = db::query!(
-    reporting,
-    "SELECT region, SUM(total) FROM sales WHERE month = {month} GROUP BY region"
-)
-.select()
-.await?;
+totals, _ := database.QueryWith(reporting, "SELECT region, SUM(total) FROM sales WHERE month = ? GROUP BY region", month).
+    Select(ctx)
 ```
 
-`db::default_connection()` returns the default connection. Connection handles are cheap to clone and do not open a pool until the first query runs. Because Laravel does not translate raw SQL across database engines, you can match on `connection.driver()` when writing database-specific SQL:
+`database.DefaultConnection()` returns the default connection. Connection handles are cheap to clone and do not open a pool until the first query runs. Because Laravel does not translate raw SQL across database engines, you can match on `connection.driver()` when writing database-specific SQL:
 
-```rust
-use laravel::db::{self, Driver};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let connection = db::default_connection()?;
+func Example(ctx context.Context) error {
+	connection := database.Default()
+	var version string
 
-let version = match connection.driver() {
-    Driver::Postgres => db::query!(connection, "SELECT version()")
-        .scalar::<String>()
-        .await?,
-    Driver::MySql | Driver::MariaDb => db::query!(connection, "SELECT VERSION()")
-        .scalar::<String>()
-        .await?,
-    Driver::Sqlite => db::query!(connection, "SELECT sqlite_version()")
-        .scalar::<String>()
-        .await?,
-};
+	switch connection.Driver() {
+	case database.Postgres:
+		return database.Query(connection, "SELECT version()").Scalar(ctx, &version)
+	case database.MySQL, database.MariaDB:
+		return database.Query(connection, "SELECT VERSION()").Scalar(ctx, &version)
+	case database.SQLite:
+		return database.Query(connection, "SELECT sqlite_version()").Scalar(ctx, &version)
+	default:
+		return nil
+	}
+}
 ```
 
 <a name="scoped-default-connections"></a>
 ### Scoped default connections
 
-Some applications keep each tenant in its own database, so every query in a request must go to that tenant's connection. `db::using_connection` changes the default connection while a future runs, for every query inside it, including the query builder's and your models':
+Some applications keep each tenant in its own database, so every query in a request must go to that tenant's connection. `database.UsingConnection` changes the default connection while a future runs, for every query inside it, including the query builder's and your models':
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-db::using_connection("tenant_42", async {
-    let count = db::query!("SELECT COUNT(*) FROM projects").scalar::<i64>().await?;
+database.UsingConnection(ctx, "tenant_42", func(ctx context.Context) error {
+    count, _ := database.Query("SELECT COUNT(*) FROM projects").Scalar(ctx).Int64()
 
     // ...
 
-    Ok::<_, laravel::Error>(())
+    return nil
 })
-.await?;
 ```
 
-The default goes back to the previous one when the future finishes. Tasks you start with `task::spawn` inherit the override, but raw the Go runtime tasks don't.
+The default goes back to the previous one when the future finishes. Tasks you start with `go func()` inherit the override, but raw the Go runtime tasks don't.
 
 <a name="laziness-and-dynamic-connections"></a>
 ### Adding connections at runtime
 
-You can register and remove named connections at runtime by injecting `DatabaseManager`. Calling `add_connection` registers a connection lazily without opening its pool until the first query runs, and `remove_connection` unregisters it and closes its pool once active queries finish:
+You can register and remove named connections at runtime by injecting `DatabaseManager`. Calling `AddConnection` registers a connection lazily without opening its pool until the first query runs, and `RemoveConnection` unregisters it and closes its pool once active queries finish:
 
-```rust
-use laravel::config::database::ConnectionConfig;
-use laravel::container::Inject;
-use laravel::db::DatabaseManager;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/database"
+)
 
-pub async fn connect_shard(database: Inject<DatabaseManager>, shard: &str, url: String) {
-    database.add_connection(shard, ConnectionConfig::new(url));
+func ConnectShard(manager *database.DatabaseManager, shard string, url string) {
+    manager.AddConnection(shard, database.NewConnectionConfig(url))
 }
 
-pub async fn disconnect_shard(database: Inject<DatabaseManager>, shard: &str) {
-    database.remove_connection(shard);
+func DisconnectShard(manager *database.DatabaseManager, shard string) {
+    manager.RemoveConnection(shard)
 }
 ```
 
 Registered connections remain in `DatabaseManager` until removed, so keep the number of named connections bounded. For one-off or temporary connections, such as importing from a customer-supplied database, call `database.connect` instead to create an unregistered connection whose pool closes automatically when the handle drops:
 
-```rust
-use laravel::config::database::ConnectionConfig;
-use laravel::container::Inject;
-use laravel::db::{self, DatabaseManager};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-pub async fn import_from(
-    database: Inject<DatabaseManager>,
-    url: String,
-) -> laravel::Result<i64> {
-    let external = database.connect(ConnectionConfig::new(url))?;
+func ImportFrom(manager *database.DatabaseManager, url string) (int64, error) {
+    external, _ := manager.Connect(database.NewConnectionConfig(url))
 
-    let count = db::query!(external, "SELECT COUNT(*) FROM customers")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
+    count, _ := database.QueryWith(external, "SELECT COUNT(*) FROM customers").
+        Scalar(ctx).Int64()
 
-    Ok(count)
+    return count, nil
 }
 ```
 
@@ -988,61 +1010,60 @@ DB_READ_HOSTS=reader-1.db.internal,reader-2.db.internal
 
 Every URL on a connection must use the same database driver, so you can't pair a PostgreSQL writer with MySQL replicas. Tests that refresh the database still create their databases from `DATABASE_URL`.
 
-These variables configure the default connection. To give another connection replicas, or to configure them in code, give the connection a `read` endpoint, and optionally a `write` endpoint, in `src/config/database.rs`:
+These variables configure the default connection. To give another connection replicas, or to configure them in code, give the connection a `read` endpoint, and optionally a `write` endpoint, in `config/database.go`:
 
-```rust
-use laravel::config::database::{ConnectionConfig, Endpoint};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-database.add_connection(
+dbConfig.AddConnection(
     "reporting",
-    ConnectionConfig::new("postgres://app:password@reporting/app")
-        .read(Endpoint::hosts(["reporting-replica-1", "reporting-replica-2"]))
-        .sticky(true),
-);
+    database.NewConnectionConfig("postgres://app:password@reporting/app").
+        Read(database.EndpointHosts("reporting-replica-1", "reporting-replica-2")).
+        Sticky(true),
+)
 ```
 
-`Endpoint::hosts` keeps the connection's credentials, database, and options, and changes only the host. To connect with other credentials, use `Endpoint::new(url)` instead. To read a list in the same format as `DB_READ_HOSTS` from a variable of your own, use `env.get::<Endpoint>("REPORTING_READ_HOSTS")`.
+`database.EndpointHosts` keeps the connection's credentials, database, and options, and changes only the host. To connect with other credentials, use `database.EndpointURL(url)` instead. To read a list in the same format as `DB_READ_HOSTS` from a variable of your own, use `env.GetEndpoint("REPORTING_READ_HOSTS")`.
 
-When you configure the default connection in code and call `apply_env`, each of these variables that's set replaces the setting it names, and the connection keeps the settings whose variables aren't set.
+When you configure the default connection in code and call `ApplyEnv`, each of these variables that's set replaces the setting it names, and the connection keeps the settings whose variables aren't set.
 
-Laravel routes each query by the method that runs it. `select`, `select_one`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer: `DB_WRITE_URL` when it's set, and `DATABASE_URL` otherwise. Raw queries, the query builder, and models all follow these rules.
+Laravel routes each query by the method that runs it. `select`, `SelectOne`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer: `DB_WRITE_URL` when it's set, and `DATABASE_URL` otherwise. Raw queries, the query builder, and models all follow these rules.
 
-Replicas can lag briefly behind the writer. With `sticky` enabled, once a request, queued job, or console command writes to the connection, subsequent reads use the writer for the remainder of that request, job, or command so it always reads its own writes. To force a single query onto the writer, such as reading a row written by another request, call `use_write_connection`:
+Replicas can lag briefly behind the writer. With `sticky` enabled, once a request, queued job, or console command writes to the connection, subsequent reads use the writer for the remainder of that request, job, or command so it always reads its own writes. To force a single query onto the writer, such as reading a row written by another request, call `UseWriteConnection`:
 
-```rust
-use laravel::db;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database"
 
-let id = 42_i64;
+id := int64(42)
 
-let order = db::query!("SELECT * FROM orders WHERE id = {id}")
-    .use_write_connection()
-    .select_one()
-    .await?;
+order, _ := database.Query("SELECT * FROM orders WHERE id = ?", id).
+    UseWriteConnection().
+    SelectOne(ctx)
 ```
 
-To send every read to the writer for the rest of the request, call `use_write_connection_when_reading(true)` on the connection.
+To send every read to the writer for the rest of the request, call `UseWriteConnectionWhenReading(true)` on the connection.
 
 <a name="preventing-stale-database-reads"></a>
 ### Preventing stale reads across requests
 
-If a user updates a post and then reloads the page, a read replica may still show the old title. The `sticky` option ends when the update request ends. To send the user's next requests to the writer while replicas catch up, append `PreventStaleDatabaseReads` to the `web` middleware group in `src/app.rs`:
+If a user updates a post and then reloads the page, a read replica may still show the old title. The `sticky` option ends when the update request ends. To send the user's next requests to the writer while replicas catch up, append `PreventStaleDatabaseReads` to the `web` middleware group in `app.go`:
 
-```rust
-use laravel::http::middleware::PreventStaleDatabaseReads;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/database/middleware"
 
-.with_middleware(|middleware, _| {
-    middleware.web(|web| {
-        web.append(PreventStaleDatabaseReads::default());
-    });
+app.WithMiddleware(func(m *routing.Router) {
+    m.Web(func(web *routing.RouteGroup) {
+        web.Append(middleware.PreventStaleDatabaseReads())
+    })
 })
 ```
 
 For two seconds after a write to the default connection, the middleware sends reads on that connection to the writer for requests in the same session. If your replicas need more time, pass a duration instead:
 
-```rust
-use laravel::time::ToSpan;
+```go
+import "time"
 
-web.append(PreventStaleDatabaseReads::new(5.seconds()));
+web.Append(middleware.PreventStaleDatabaseReadsWithTimeout(5 * time.Second))
 ```
 
 The middleware must run after `StartSession`. When you use the database session driver, Laravel loads the session from the writer even before the middleware runs. Reads from other sessions and on other connections keep their usual routing.
@@ -1050,70 +1071,81 @@ The middleware must run after `StartSession`. When you use the database session 
 <a name="query-diagnostics"></a>
 ## Listening for queries
 
-To see each query your application runs, such as to log slow ones, register a listener with `db::listen`. Do it in a `booted` callback in `src/app.rs`, or in a service provider's `boot` method:
+To see each query your application runs, such as to log slow ones, register a listener with `database.Listen`. Do it in a `booted` callback in `app.go`, or in a service provider's `boot` method:
 
-```rust
-use laravel::db;
-use laravel::time::ToSpan;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/database"
+    "github.com/deonthomasgy/laravel-go/framework/logging"
+    "time"
+)
 
-.booted(async |_| {
-    db::listen(|query| {
-        if query.elapsed > 500.milliseconds() {
-            let types: Vec<_> = query
-                .bindings
-                .iter()
-                .map(|binding| binding.type_name)
-                .collect();
-
-            tracing::warn!(
-                connection = %query.connection,
-                sql = %query.sql,
-                bindings = ?types,
-                elapsed = %query.elapsed,
-                location = %query.location,
-                "Slow query",
-            );
+app.Booted(func() {
+    database.Listen(func(q database.QueryEvent) {
+        if q.Elapsed > 500*time.Millisecond {
+            logging.Warn("Slow query",
+                "connection", q.Connection,
+                "sql", q.SQL,
+                "elapsed", q.Elapsed,
+                "location", q.Location,
+            )
         }
-    });
+    })
 })
 ```
 
-The listener receives a `QueryInfo` for every successful query across all connections, including the begins, commits, rollbacks, and savepoints of [transactions](#transactions), exposing `connection`, `sql`, `elapsed`, `location`, and `bindings`. Each entry in `query.bindings` provides the parameter's Go `type_name` while leaving `value` as `None` by default so passwords and tokens stay out of your logs.
+The listener receives a `QueryInfo` for every successful query across all connections, including the begins, commits, rollbacks, and savepoints of [transactions](#transactions), exposing `connection`, `sql`, `elapsed`, `location`, and `bindings`. Each entry in `query.bindings` provides the parameter's Go `TypeName` while leaving `value` as `nil` by default so passwords and tokens stay out of your logs.
 
 <a name="native-sqlx-access"></a>
-## Native SQLx access
+## Native database/sql access
 
-When you need something Laravel doesn't wrap, such as a type only one database has, use SQLx directly. Laravel re-exports it as `laravel::db::sqlx`. `db::default_connection_for` and `db::connection_for` return a connection for one driver, whose queries bind values with `bind` and return SQLx's own rows:
+When you need something Laravel doesn't wrap, such as a type only one database has, use database/sql directly. Laravel re-exports it as `database.Raw`. `database.DefaultConnectionFor` and `database.ConnectionFor` return a connection for one driver, whose queries bind values with `bind` and return database/sql's own rows:
 
-```rust
-use laravel::db::{self, sqlx::{Postgres, Row}};
+```go
+import "context"
 
-let connection = db::default_connection_for::<Postgres>()?;
+import (
 
-let rows = connection
-    .query("SELECT name FROM users WHERE tags @> $1")
-    .bind(vec!["beta"])
-    .select()
-    .await?;
+    "database/sql"
+    "github.com/deonthomasgy/laravel-go/framework/database"
+)
+func Example(ctx context.Context) any {
+conn := database.DefaultConnectionFor(database.Postgres)
 
-let names = rows.iter().map(|row| row.try_get("name")).collect::<Result<Vec<String>, _>>()?;
+rows, _ := conn.QueryContext(ctx, "SELECT name FROM users WHERE tags @> $1", []string{"beta"})
+defer rows.Close()
+
+var names []string
+for rows.Next() {
+    var name string
+    rows.Scan(&name)
+    names = append(names, name)
+}
+
+return nil
+}
 ```
 
-PostgreSQL numbers its placeholders `$1`, `$2`, and so on, while MySQL and SQLite use `?`. For SQLx's own query functions, check out a native connection from the pool with `acquire`. It goes back to the pool when you drop it, so drop it as soon as you're done:
+PostgreSQL numbers its placeholders `$1`, `$2`, and so on, while MySQL and SQLite use `?`. For database/sql's own query functions, check out a native connection from the pool with `acquire`. It goes back to the pool when you drop it, so drop it as soon as you're done:
 
-```rust
-let mut native = connection.acquire().await?;
+```go
+import "context"
 
-let count: i64 = db::sqlx::query_scalar("SELECT count(*) FROM users")
-    .fetch_one(&mut *native)
-    .await?;
+func Example(ctx context.Context) any {
+native, _ := connection.Acquire(ctx)
+
+var count int64
+_ = native.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&count)
+
+return nil
+}
 ```
 
-In a transaction that you begin on such a connection, run SQLx queries on `tx.native()` instead, so they join the transaction.
+In a transaction that you begin on such a connection, run database/sql queries on `tx.native()` instead, so they join the transaction.
 
-Queries you run on a native connection skip Laravel's query listeners and sticky reads. After writing through one on a sticky connection, call `connection.set_record_modification_state(true)`.
+Queries you run on a native connection skip Laravel's query listeners and sticky reads. After writing through one on a sticky connection, call `connection.SetRecordModificationState(true)`.
 
 <a name="testing"></a>
 ## Testing
 
-Tests that touch the database need tables to query and a clean slate each time. New applications call [`refresh_database`](testing.md#refreshing-the-database) in `src/testing.rs` so each test starts from your migrations and rolls back when it ends. For a complete overview of database assertions, seeding, and refreshing the database in tests, see [testing the database](testing.md#testing-the-database).
+Tests that touch the database need tables to query and a clean slate each time. New applications call [`RefreshDatabase`](testing.md#refreshing-the-database) in `testing.go` so each test starts from your migrations and rolls back when it ends. For a complete overview of database assertions, seeding, and refreshing the database in tests, see [testing the database](testing.md#testing-the-database).

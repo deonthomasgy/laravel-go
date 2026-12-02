@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Notifications
 
@@ -28,51 +28,50 @@ Keep notifications short and informational. To send one email with its own layou
 <a name="writing-notifications"></a>
 ## Writing notifications
 
-Each notification is a struct holding the data its messages need, paired with an `impl` block annotated with `#[notification]`. Define a `mail`, `sms`, or `slack` method for each channel the notification supports, typically in a module such as `src/notifications.rs`.
+Each notification is a struct holding the data its messages need, paired with an method set registered with `notification.Notification`. Define a `mail`, `sms`, or `slack` method for each channel the notification supports, typically in a module such as `internal/notifications/notifications.go`.
 
 For example, suppose your application has an `Invoice` [model](models.md) and an `InvoicePaidEmail` [mailable](#mail-messages). This notification alerts a user when their invoice is paid:
 
-```rust
-use laravel::mail::Mailable;
-use laravel::notification;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/mail"
+	"github.com/deonthomasgy/laravel-go/framework/notification"
+)
 
-use crate::mail::InvoicePaidEmail;
-
-pub struct InvoicePaid {
-    pub invoice: Invoice,
+type InvoicePaid struct {
+	Invoice Invoice
 }
 
-#[notification]
-impl InvoicePaid {
-    fn mail(&self, user: &User) -> impl Mailable {
-        InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id }
-    }
+func (n InvoicePaid) ToMail(user *User) mail.Mailable {
+	return &InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID}
+}
 
-    fn sms(&self, _user: &User) -> String {
-        format!("Invoice #{} is paid. Thanks!", self.invoice.id)
-    }
+func (n InvoicePaid) ToSMS(user *User) string {
+	return fmt.Sprintf("Invoice #%d is paid. Thanks!", n.Invoice.ID)
 }
 ```
 
-Each method's second argument is the notifiable that receives the message, here a `&User`. Every method in one `impl` takes the same notifiable type. To send the notification to teams too, write a second `#[notification]` impl whose methods take `&Team`, as the [Slack example](#slack-messages) does.
+Each method's second argument is the notifiable that receives the message, here a `*User`. Every method in one method set takes the same notifiable type. To send the notification to teams too, write a second `notification.Notification` implementation whose methods take `*Team`, as the [Slack example](#slack-messages) does.
 
-Channel methods are synchronous, so load any related models or data you need before sending the notification. Because Laravel calls these methods in the handler or job that dispatches the notification, route URLs, configuration, and [context values](context.md) are available directly. If a channel method can fail (such as when generating a route URL), return a `laravel::Result` instead; any error aborts the send before any messages are delivered.
+Channel methods are synchronous, so load any related models or data you need before sending the notification. Because Laravel calls these methods in the handler or job that dispatches the notification, route URLs, configuration, and [context values](context.md) are available directly. If a channel method can fail (such as when generating a route URL), return a `error` instead; any error aborts the send before any messages are delivered.
 
 A notification owns its data, as a [mailable](mail.md#writing-mailables) does, so the [fake](#testing) can keep it for your tests. When you still need a value after sending, clone it into the notification, as in `InvoicePaid { invoice: invoice.clone() }`.
 
 <a name="mail-messages"></a>
 ### Mail messages
 
-`mail` returns the email one notifiable receives. It may be a derived mailable, a mailable that [builds its message itself](mail.md#building-the-message-yourself), or a `Message`. `InvoicePaidEmail` is a derived mailable, which renders `resources/views/mail/invoice-paid-email.html` with its `name` and `invoice_id`:
+`mail` returns the email one notifiable receives. It may be a implemented mailable, a mailable that [builds its message itself](mail.md#building-the-message-yourself), or a `Message`. `InvoicePaidEmail` is a implemented mailable, which renders `resources/views/mail/invoice-paid-email.html` with its `name` and `InvoiceID`:
 
-```rust
-use laravel::mail::Mailable;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/mail"
 
-#[derive(Mailable)]
-#[mail(subject = "Invoice #{invoice_id} is paid")]
-pub struct InvoicePaidEmail {
-    pub name: String,
-    pub invoice_id: i64,
+type InvoicePaidEmail struct {
+	Name      string
+	InvoiceID int64
+}
+
+func (m *InvoicePaidEmail) Subject() string {
+	return fmt.Sprintf("Invoice #%d is paid", m.InvoiceID)
 }
 ```
 
@@ -81,36 +80,35 @@ Laravel automatically attaches the notifiable's email address as the recipient, 
 <a name="sms-messages"></a>
 ### SMS messages
 
-`sms` returns the text as a `String` or a `&str`, which goes out from your `SMS_FROM` number. To send from another number, return an `sms::Message` instead:
+`sms` returns the text as a `string` or a `string`, which goes out from your `SMS_FROM` number. To send from another number, return an `sms.Message` instead:
 
-```rust
-use laravel::sms;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/sms"
 
-fn sms(&self, _user: &User) -> sms::Message {
-    sms::Message::new(format!("Invoice #{} is paid.", self.invoice.id)).from("+15555550199")
+func (n InvoicePaid) ToSMS(user *User) *sms.Message {
+	return sms.NewMessage(fmt.Sprintf("Invoice #%d is paid.", n.Invoice.ID)).From("+15555550199")
 }
 ```
 
 <a name="slack-messages"></a>
 ### Slack messages
 
-`slack` returns a [`slack::Message`](slack.md#writing-messages), with blocks such as sections and buttons. Slack messages usually go to a team's channel rather than to one user. For example, suppose your application has a `Team` model with a `slack_channel_id` column:
+`slack` returns a [`slack.Message`](slack.md#writing-messages), with blocks such as sections and buttons. Slack messages usually go to a team's channel rather than to one user. For example, suppose your application has a `Team` model with a `SlackChannelID` column:
 
-```rust
-use laravel::notification;
-use laravel::prelude::*;
-use laravel::slack::{Button, Message, Section};
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/routing"
+	"github.com/deonthomasgy/laravel-go/framework/slack"
+)
 
-#[notification]
-impl InvoicePaid {
-    fn slack(&self, _team: &Team) -> laravel::Result<Message> {
-        let url = route!(invoices::show, &self.invoice)?;
-        let amount = format!("${:.2}", self.invoice.total as f64 / 100.0);
+func (n InvoicePaid) ToSlack(team *Team) (*slack.Message, error) {
+	url := routing.URL("invoices.show", n.Invoice)
+	amount := fmt.Sprintf("$%.2f", float64(n.Invoice.Total)/100.0)
 
-        Ok(Message::new(format!("Invoice #{} is paid", self.invoice.id))
-            .section(Section::new("Invoice paid.").field("Amount", amount))
-            .actions([Button::link("View invoice", url)]))
-    }
+	return slack.NewMessage(fmt.Sprintf("Invoice #%d is paid", n.Invoice.ID)).
+		Section(slack.NewSection("Invoice paid.").Field("Amount", amount)).
+		Actions(slack.NewButtonLink("View invoice", url)), nil
 }
 ```
 
@@ -121,77 +119,79 @@ The message goes to the team's [Slack route](#notifiables). To set up your Slack
 
 A notifiable is a type that receives notifications, such as `User` or `Team`. For each channel it supports, implement `ReceivesMail`, `ReceivesSms`, or `ReceivesSlack` to provide its email address, phone number, or [Slack route](slack.md#routing-notifications). Suppose your users table has a nullable `phone` column:
 
-```rust
-use laravel::mail::Address;
-use laravel::notification::{ReceivesMail, ReceivesSlack, ReceivesSms};
-use laravel::slack::Route;
-use laravel::sms::PhoneNumber;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/mail"
+	"github.com/deonthomasgy/laravel-go/framework/slack"
+	"github.com/deonthomasgy/laravel-go/framework/sms"
+)
 
-impl ReceivesMail for User {
-    fn mail_address(&self) -> Option<Address> {
-        Some(Address::new(&self.email).with_name(&self.name))
-    }
+func (u *User) RouteNotificationForMail() *mail.Address {
+	return mail.NewAddress(u.Email, u.Name)
 }
 
-impl ReceivesSms for User {
-    fn sms_number(&self) -> Option<PhoneNumber> {
-        self.phone.as_deref().map(PhoneNumber::new)
-    }
+func (u *User) RouteNotificationForSMS() *sms.PhoneNumber {
+	if u.Phone == "" {
+		return nil
+	}
+	return sms.NewPhoneNumber(u.Phone)
 }
 
-impl ReceivesSlack for Team {
-    fn slack_route(&self) -> Option<Route> {
-        self.slack_channel_id.as_deref().map(Route::channel)
-    }
+func (t *Team) RouteNotificationForSlack() *slack.Route {
+	if t.SlackChannelID == "" {
+		return nil
+	}
+	return slack.Channel(t.SlackChannelID)
 }
 ```
 
-When one of these methods returns `None`, the send skips that channel for that notifiable without an error. A user who signed up without a phone number still gets the email.
+When one of these methods returns `nil`, the send skips that channel for that notifiable without an error. A user who signed up without a phone number still gets the email.
 
 A notifiable needs an implementation for every channel its notifications build. Sending `InvoicePaid` to a type without `ReceivesSms` doesn't compile.
 
 <a name="sending-notifications"></a>
 ## Sending notifications
 
-To send a notification, specify its recipients with `notification::to`, then call `queue` or `send`. Most handlers should [queue](#queueing-notifications) notifications so HTTP responses don't wait on external providers. This handler charges an invoice and notifies the customer:
+To send a notification, specify its recipients with `notification.To`, then call `queue` or `send`. Most handlers should [queue](#queueing-notifications) notifications so HTTP responses don't wait on external providers. This handler charges an invoice and notifies the customer:
 
-```rust
-use laravel::notification;
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/notification"
+)
 
-use crate::models::Invoice;
-use crate::notifications::InvoicePaid;
+func Pay(r *httpx.Request) *httpx.Response {
+	id := r.Param("id")
+	invoice, err := models.Invoice().With("User").FindOrFail(r.Context(), id)
+	if err != nil {
+		return httpx.JSONError(err, 404)
+	}
 
-pub async fn pay(Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    let invoice = Invoice::query()
-        .with(Invoice::user)
-        .find_or_fail(id)
-        .await?;
+	// Charge the invoice...
 
-    // Charge the invoice...
+	err = notification.To(invoice.User).Queue(r.Context(), InvoicePaid{Invoice: invoice})
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    notification::to(&invoice.user)
-        .queue(InvoicePaid { invoice: invoice.clone() })
-        .await?;
-
-    Ok(Redirect::back())
+	return httpx.Redirect().Back()
 }
 ```
 
-`send` delivers messages immediately and waits for each provider to accept them. `to` accepts a reference to a single notifiable, a slice or `Vec` of notifiables, a `Vec` of references, an [`Authenticated<User>`](authentication.md#retrieving-the-logged-in-user), or a loaded [relationship](model-relationships.md#eager-loading) such as `&invoice.user` or `&team.members`. To notify multiple teams at once:
+`send` delivers messages immediately and waits for each provider to accept them. `to` accepts a reference to a single notifiable, a slice or `[]T` of notifiables, a `[]T` of references, an [`Authenticated<User>`](authentication.md#retrieving-the-logged-in-user), or a loaded [relationship](model-relationships.md#eager-loading) such as `&invoice.user` or `&team.members`. To notify multiple teams at once:
 
-```rust
-let teams = Team::all().await?;
+```go
+teams, _ := models.Team().All(ctx)
 
-notification::to(&teams).send(WeeklySummary { report }).await?;
+notification.To(teams).Send(ctx, WeeklySummary{Report: report})
 ```
 
-When a single notification implements `#[notification]` for more than one notifiable type, Go can't infer the target type from `&Vec<T>`, `&Authenticated<T>`, or a loaded relationship wrapper. In that case, pass a slice or dereference the wrapper instead:
+When a single notification implements `notification.Notification` for more than one notifiable type, Go can't infer the target type from `[]T`, `&Authenticated<T>`, or a loaded relationship wrapper. In that case, pass a slice or dereference the wrapper instead:
 
-```rust
-let teams = Team::all().await?;
+```go
+teams, _ := models.Team().All(ctx)
 
-notification::to(teams.as_slice()).send(InvoicePaid { invoice }).await?;
+notification.To(teams).Send(ctx, InvoicePaid{Invoice: invoice})
 ```
 
 <a name="queueing-notifications"></a>
@@ -199,42 +199,37 @@ notification::to(teams.as_slice()).send(InvoicePaid { invoice }).await?;
 
 `queue` sends the messages from a [queue worker](queues.md#running-the-worker), which retries each message when its provider fails, so start a worker before you queue notifications. Before you await `queue`, you may delay the messages and choose the queue their jobs go to:
 
-```rust
-use laravel::time::ToSpan;
+```go
+import "time"
 
-notification::to(&user)
-    .queue(InvoicePaid { invoice })
-    .delay(5.minutes())
-    .on_queue("notifications")
-    .await?;
+notification.To(user).
+	Queue(ctx, InvoicePaid{Invoice: invoice}).
+	Delay(5 * time.Minute).
+	OnQueue("notifications")
 ```
 
 `queue` dispatches one job for each notifiable and channel, as [queued mail](mail.md#queueing-mail) and [queued SMS](sms.md#queueing-messages) do. Three users and two channels make six jobs, and a failed text message retries only that text message, never the email.
 
-Without `on_connection` and `on_queue`, email jobs use `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE`, text message jobs use `SMS_QUEUE_CONNECTION` and `SMS_QUEUE`, and Slack and package channel jobs use the default connection and queue.
+Without `OnConnection` and `OnQueue`, email jobs use `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE`, text message jobs use `SMS_QUEUE_CONNECTION` and `SMS_QUEUE`, and Slack and package channel jobs use the default connection and queue.
 
 If you queue a notification inside a [database transaction](database.md#transactions), Laravel waits to dispatch the jobs until the transaction commits. If the transaction rolls back, the queued notifications are discarded so users are never notified about changes that were not saved.
 
 <a name="choosing-channels"></a>
 ## Choosing channels for each notifiable
 
-By default, a notification is delivered on every channel defined in its `#[notification]` block. However, you may want to let individual users opt in or out of specific channels, or decide which channels to use based on the notification's data. To control delivery per recipient, add a `channels` method to your notification. For example, suppose your users table has an `sms_alerts` column configured on a settings page:
+By default, a notification is delivered on every channel defined in its `notification.Notification` block. However, you may want to let individual users opt in or out of specific channels, or decide which channels to use based on the notification's data. To control delivery per recipient, add a `channels` method to your notification. For example, suppose your users table has an `SMSAlerts` column configured on a settings page:
 
-```rust
-use laravel::notification;
-use laravel::notification::{Mail, Selected, Sms};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/notification"
 
-#[notification]
-impl InvoicePaid {
-    // `mail` and `sms` as before...
+func (n InvoicePaid) Via(user *User) []string {
+	channels := []string{"mail"}
 
-    fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
-        channels.add(Mail);
+	if user.SMSAlerts && n.Invoice.Total >= 10000 {
+		channels = append(channels, "sms")
+	}
 
-        if user.sms_alerts && self.invoice.total >= 10_000 {
-            channels.add(Sms);
-        }
-    }
+	return channels
 }
 ```
 
@@ -248,203 +243,181 @@ Your users may want notifications where Laravel has no channel, such as Discord.
 <a name="sending-through-a-package-channel"></a>
 ### Sending through a package channel
 
-To send through a package channel, annotate a method in your `#[notification]` impl with `#[via(..)]` and the channel type. For example, suppose a `discord_notifications` package provides a `Discord` channel sending a `DiscordMessage` to a webhook URL:
+To send through a package channel, annotate a method in your `notification.Notification` implementation with `Via` and the channel type. For example, suppose a `discord_notifications` package provides a `Discord` channel sending a `DiscordMessage` to a webhook URL:
 
-```rust
-use discord_notifications::{Discord, DiscordMessage};
-use laravel::notification;
-use laravel::notification::Receives;
+```go
+import "github.com/deonthomasgy/discord-notifications"
 
-#[notification]
-impl InvoicePaid {
-    // `mail` and `sms` as before...
-
-    #[via(Discord)]
-    fn discord(&self, _user: &User) -> DiscordMessage {
-        DiscordMessage::new(format!("Invoice #{} is paid.", self.invoice.id))
-    }
+func (n InvoicePaid) ToDiscord(user *User) discord.Message {
+	return discord.NewMessage(fmt.Sprintf("Invoice #%d is paid.", n.Invoice.ID))
 }
 ```
 
-The notifiable implements `Receives<Discord>`, whose `route` method returns the destination value defined by the package. Suppose your users table has a nullable `discord_webhook_url` column:
+The notifiable implements `Receives<Discord>`, whose `route` method returns the destination value defined by the package. Suppose your users table has a nullable `DiscordWebhookURL` column:
 
-```rust
-impl Receives<Discord> for User {
-    fn route(&self) -> Option<String> {
-        self.discord_webhook_url.clone()
-    }
+```go
+func (u *User) RouteNotificationForDiscord() string {
+	return u.DiscordWebhookURL
 }
 ```
 
-As with built-in channels, a package channel is included by default whenever `Receives<Discord>::route` returns `Some`. If your notification defines a [`channels`](#choosing-channels) method to select channels per recipient, include the package channel by passing its channel type to `channels.add`:
+As with built-in channels, a package channel is included by default whenever `RouteNotificationForDiscord` returns `Some`. If your notification defines a [`channels`](#choosing-channels) method to select channels per recipient, include the package channel by passing its channel type to `channels.add`:
 
-```rust
-use discord_notifications::Discord;
-use laravel::notification;
-use laravel::notification::{Mail, Selected};
+```go
+func (n InvoicePaid) Via(user *User) []string {
+	channels := []string{"mail"}
 
-#[notification]
-impl InvoicePaid {
-    // `mail`, `sms`, and `discord` as before...
+	if user.DiscordAlerts {
+		channels = append(channels, "discord")
+	}
 
-    fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
-        channels.add(Mail);
-
-        if user.discord_alerts {
-            channels.add(Discord);
-        }
-    }
+	return channels
 }
 ```
 
-Passing a channel type to `channels.add` is type-checked: the code will only compile if the notification defines a `#[via(Discord)]` method and the notifiable implements `Receives<Discord>`.
+Passing a channel type to `channels.add` is type-checked: the code will only compile if the notification defines a `Via("discord")` method and the notifiable implements `Receives<Discord>`.
 
 <a name="writing-a-channel"></a>
 ### Writing a channel
 
-A channel is a unit struct with `#[notification::channel]` on its `impl`. The `impl` holds an async `send` function that takes a route and a message, and returns once the provider accepts the message. This is the Discord channel the package would provide:
+A channel is a unit struct with `notification.Channel` on its method set. The method set holds an asynchronous `send` function that takes a route and a message, and returns once the provider accepts the message. This is the Discord channel the package would provide:
 
-```rust
-use laravel::http::client;
-use laravel::notification;
-use serde::{Deserialize, Serialize};
+```go
+import (
+	"context"
+	"errors"
+	"github.com/deonthomasgy/laravel-go/framework/http/client"
+)
 
-#[derive(Clone, Copy)]
-pub struct Discord;
+type Discord struct{}
 
-#[derive(Serialize, Deserialize)]
-pub struct DiscordMessage {
-    pub content: String,
+type DiscordMessage struct {
+	Content string `json:"content"`
 }
 
-impl DiscordMessage {
-    pub fn new(content: impl Into<String>) -> Self {
-        Self { content: content.into() }
-    }
+func NewDiscordMessage(content string) DiscordMessage {
+	return DiscordMessage{Content: content}
 }
 
-#[notification::channel(name = "discord")]
-impl Discord {
-    async fn send(webhook_url: String, message: DiscordMessage) -> laravel::Result<()> {
-        client::post(webhook_url).json(&message).ensure_successful().await?;
+func (c Discord) Name() string {
+	return "discord"
+}
 
-        Ok(())
-    }
+func (c Discord) Send(ctx context.Context, webhookURL string, message DiscordMessage) error {
+	_, err := client.Post(webhookURL).JSON(message).EnsureSuccessful(ctx)
+	return err
+}
 
-    fn check(message: &DiscordMessage) -> laravel::Result<()> {
-        if message.content.chars().count() > 2000 {
-            return Err(laravel::abort_with(
-                500,
-                "a Discord message holds at most 2,000 characters",
-            ));
-        }
+func (c Discord) Check(message DiscordMessage) error {
+	if len([]rune(message.Content)) > 2000 {
+		return errors.New("a Discord message holds at most 2,000 characters")
+	}
 
-        Ok(())
-    }
+	return nil
 }
 ```
 
-`send`'s argument types become the channel's route and message types. Both must implement `Serialize` and `Deserialize`, because a queued job stores them. `send` runs in the application's context, so it may read configuration and resolve services, such as a [config section](configuration.md#your-own-config-sections) that holds an API token.
+`send`'s argument types become the channel's route and message types. Both must implement `json.Marshaler` and `Deserialize`, because a queued job stores them. `send` runs in the application's context, so it may read configuration and resolve services, such as a [config section](configuration.md#your-own-config-sections) that holds an API token.
 
 The optional `check` function runs on each message as the notification builds it. A message the provider would refuse then fails in the code that sends it, and in your tests, rather than on the queue worker. Use it for limits the provider documents, such as Discord's 2,000 characters.
 
-When you queue a notification for a custom channel, Laravel records the channel's `name` in the queued job payload so workers know which channel's `send` function to invoke. If you omit `name`, Laravel defaults to the struct's full Go module path (such as `discord_notifications::channels::Discord`).
+When you queue a notification for a custom channel, Laravel records the channel's `name` in the queued job payload so workers know which channel's `send` function to invoke. If you omit `name`, Laravel defaults to the struct's full Go module path (such as `discord.DiscordChannel`).
 
 Giving your channel an explicit `name` decouples queued jobs from your module layout. That way, if you later move the struct to another module or rename it, jobs already sitting in the queue continue to run without failing:
 
-```rust
-#[notification::channel(name = "discord")]
-impl DiscordWebhook {
-    async fn send(webhook_url: String, message: DiscordMessage) -> laravel::Result<()> {
-        // ...
-    }
+```go
+func (c DiscordWebhook) Name() string {
+	return "discord"
+}
+
+func (c DiscordWebhook) Send(ctx context.Context, webhookURL string, message DiscordMessage) error {
+	// ...
 }
 ```
 
 <a name="testing"></a>
 ## Testing
 
-Most tests should check that your code sent a notification, not that a provider delivered it. `notification::fake()` records notifications instead of sending them. The fake still builds and renders each message as a real send would, so a template error or an invalid phone number fails the test:
+Most tests should check that your code sent a notification, not that a provider delivered it. `notification.Fake()` records notifications instead of sending them. The fake still builds and renders each message as a real send would, so a template error or an invalid phone number fails the test:
 
-```rust
-use laravel::model::create;
-use laravel::notification;
-use laravel::testing::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/notification"
+	"github.com/deonthomasgy/laravel-go/framework/testing"
+)
 
-#[laravel::test]
-async fn paying_an_invoice_notifies_the_customer(app: Application) -> laravel::Result<()> {
-    let user = create!(User {
-        name: "Taylor",
-        email: "taylor@laravel.com",
-        password: "password",
-    })
-    .await?;
+func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
+	app := foundation.New(Config)
+	user := models.User().Create(ctx, map[string]any{
+		"name":     "Taylor",
+		"email":    "taylor@laravel.com",
+		"password": "password",
+	})
 
-    let invoice = create!(Invoice { user_id: user.id, total: 120_000 }).await?;
+	invoice := models.Invoice().Create(ctx, map[string]any{"user_id": user.ID, "total": 120000})
 
-    let notifications = notification::fake();
+	notifications := notification.Fake(app)
 
-    app.post(format!("/invoices/{}/pay", invoice.id)).await.assert_redirect();
+	testing.Post(fmt.Sprintf("/invoices/%d/pay", invoice.ID)).AssertRedirect()
 
-    notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
-        sent.notification().invoice.id == invoice.id && sent.sms().is_none()
-    });
-
-    Ok(())
+	notifications.AssertSentTo(user, func(n InvoicePaid, sent notification.SentNotification) bool {
+		return n.Invoice.ID == invoice.ID && sent.SMS() == nil
+	})
 }
 ```
 
-Every `SentNotification` passed to a predicate exposes the original notification via `notification()`, along with `queued()` to check whether it was queued rather than sent synchronously. You can also inspect the rendered email with `mail()` or the mailable struct that built it with `mailable::<M>()`:
+Every `SentNotification` passed to a predicate exposes the original notification via `notification()`, along with `queued()` to check whether it was queued rather than sent synchronously. You can also inspect the rendered email with `mail()` or the mailable struct that built it with `Mailable()`:
 
-```rust
-notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
-    sent.queued()
-        && sent
-            .mail()
-            .is_some_and(|email| email.subject() == format!("Invoice #{} is paid", invoice.id))
-        && sent.mailable::<InvoicePaidEmail>().is_some_and(|mail| mail.name == user.name)
-});
+```go
+notifications.AssertSentTo(user, func(n InvoicePaid, sent notification.SentNotification) bool {
+	return sent.Queued() &&
+		sent.Mail() != nil && sent.Mail().Subject() == fmt.Sprintf("Invoice #%d is paid", invoice.ID) &&
+		sent.Mailable().(*InvoicePaidEmail).Name == user.Name
+})
 ```
 
-Each channel accessor returns `None` when that channel was skipped for the notifiable (for example, Taylor above has no phone number, so `sent.sms()` is `None`). When an SMS was sent, use `sms()` to inspect the message:
+Each channel accessor returns `nil` when that channel was skipped for the notifiable (for example, Taylor above has no phone number, so `sent.sms()` is `nil`). When an SMS was sent, use `sms()` to inspect the message:
 
-```rust
-notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
-    sent.sms().is_some_and(|sms| sms.text().contains("Thanks!"))
-});
+```go
+notifications.AssertSentTo(user, func(n InvoicePaid, sent notification.SentNotification) bool {
+	return sent.SMS() != nil && strings.Contains(sent.SMS().Text(), "Thanks!")
+})
 ```
 
-For Slack and custom package channels, pass the channel type to `message::<C>()` to inspect the built message:
+For Slack and custom package channels, pass the channel type to `Message()` to inspect the built message:
 
-```rust
-use discord_notifications::Discord;
-use laravel::notification::Slack;
+```go
+import (
+	"github.com/deonthomasgy/discord-notifications"
+	"github.com/deonthomasgy/laravel-go/framework/notification"
+)
 
-notifications.assert_sent_to_where::<InvoicePaid>(&team, |sent| {
-    sent.message::<Slack>()
-        .is_some_and(|message| message.text().contains(&format!("Invoice #{}", invoice.id)))
-});
+notifications.AssertSentTo(team, func(n InvoicePaid, sent notification.SentNotification) bool {
+	msg := sent.Message("slack").(*slack.Message)
+	return msg != nil && strings.Contains(msg.Text(), fmt.Sprintf("Invoice #%d", invoice.ID))
+})
 
-notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
-    sent.message::<Discord>()
-        .is_some_and(|message| message.content.contains(&format!("Invoice #{}", invoice.id)))
-});
+notifications.AssertSentTo(user, func(n InvoicePaid, sent notification.SentNotification) bool {
+	msg := sent.Message("discord").(*discord.Message)
+	return msg != nil && strings.Contains(msg.Content, fmt.Sprintf("Invoice #%d", invoice.ID))
+})
 ```
 
 The fake has these assertions:
 
 | Method | Asserts or returns |
 | --- | --- |
-| `assert_sent::<T>()` | A notification of type `T` was sent or queued at least once |
-| `assert_sent_to::<T>(&notifiable)` | A notification of type `T` was sent or queued to this notifiable |
-| `assert_sent_to_where::<T>(&notifiable, predicate)` | A notification of type `T` to this notifiable matches the predicate |
-| `assert_not_sent_to::<T>(&notifiable)` | No notification of type `T` was sent or queued to this notifiable |
-| `assert_sent_where::<T>(predicate)` | A notification of type `T`, for one notifiable, matches the predicate |
-| `assert_sent_times::<T>(count)` | Notifications of type `T` reached exactly `count` notifiables |
-| `assert_not_sent::<T>()` | No notification of type `T` was sent or queued |
-| `assert_nothing_sent()` | No notification was sent or queued |
-| `sent::<T>()` | Each `SentNotification` of type `T` with its notification, in order |
+| `AssertSent()` | A notification of type `T` was sent or queued at least once |
+| `AssertSentTo(notifiable)` | A notification of type `T` was sent or queued to this notifiable |
+| `AssertSentTo(notifiable, predicate)` | A notification of type `T` to this notifiable matches the predicate |
+| `AssertNotSentTo(notifiable)` | No notification of type `T` was sent or queued to this notifiable |
+| `AssertSent(predicate)` | A notification of type `T`, for one notifiable, matches the predicate |
+| `AssertSentTimes(count)` | Notifications of type `T` reached exactly `count` notifiables |
+| `AssertNotSent()` | No notification of type `T` was sent or queued |
+| `AssertNothingSent()` | No notification was sent or queued |
+| `Sent()` | Each `SentNotification` of type `T` with its notification, in order |
 
-The fake records both sent and queued notifications; use `SentNotification::queued()` to distinguish between them.
+The fake records both sent and queued notifications; use `Sent.Queued()` to distinguish between them.
 
 While the notification fake is active, notifications do not reach the [mail fake](mail.md#testing) or [SMS fake](sms.md#testing). Without it, those fakes record notification messages alongside regular emails and text messages.

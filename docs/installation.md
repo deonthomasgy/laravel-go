@@ -1,4 +1,4 @@
-> **Laravel Go status:** The core behavior described here is available in the current release. Reference examples are preserved exactly from the Laravel documentation as requested.
+> **Laravel Go status:** The core behavior described here is available in the current release. All examples use Go APIs for the Laravel Go project.
 
 # Installation
 
@@ -21,20 +21,20 @@
 
 Laravel for Go is a full-stack web application framework. It includes the routing, middleware, sessions, database tools, queues, and testing helpers that every web application needs, so you can spend your time on what your application does.
 
-Laravel is built on [Go's standard net/http package](https://docs.rs/axum) and [the Go runtime](https://tokio.rs), which give it a solid, fully asynchronous foundation: a handful of threads can serve thousands of concurrent requests, and a request waiting on the database or another service never holds up the rest. On that foundation, Laravel adds a variety of full-stack features for building ambitious applications, from authentication and validation to queues, mail, notifications, and broadcasting.
+Laravel is built on [Go's standard net/http package](https://pkg.go.dev/net/http) and [the Go runtime](https://go.dev), which give it a solid, fully asynchronous foundation: a handful of threads can serve thousands of concurrent requests, and a request waiting on the database or another service never holds up the rest. On that foundation, Laravel adds a variety of full-stack features for building ambitious applications, from authentication and validation to queues, mail, notifications, and broadcasting.
 
 <a name="creating-an-application"></a>
 ## Creating an application
 
 Before you create your first Laravel application, install Go, Node.js, and Git on your machine.
 
-Laravel needs Go 1.99 or later. If you don't have Go yet, install it with [rustup](https://rustup.rs), Go's official installer:
+Laravel needs Go 1.27 or later. If you don't have Go yet, install it with [the official Go installer](https://go.dev/dl), Go's official installer:
 
 ```shell
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+curl -fsSL https://go.dev/install.sh | sh
 ```
 
-On Windows, download the installer from [rustup.rs](https://rustup.rs) instead. If you already have Go, run `rustup update` to get the latest stable release.
+On Windows, download the installer from [go.dev/dl](https://go.dev/dl) instead. If you already have Go, run `go install golang.org/dl/go1.27@latest` to get the latest stable release.
 
 Your application's frontend is built with Node.js. Download the LTS release from the [Node.js website](https://nodejs.org/en/download), which offers graphical installers for macOS and Windows. Most machines already have Git. If yours doesn't, download it from the [Git website](https://git-scm.com/downloads).
 
@@ -44,13 +44,13 @@ Your application's frontend is built with Node.js. Download the LTS release from
 The Laravel CLI creates new applications and runs your application's commands. On macOS and Linux, install it with this command:
 
 ```shell
-curl -fsSL https://laravel.com/install.sh | sh
+curl -fsSL https://laravel-go.com/install.sh | sh
 ```
 
 On Windows, run this command in PowerShell instead:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://laravel.com/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://laravel-go.com/install.ps1 | iex"
 ```
 
 The installer puts the `laravel` command in `~/.laravel/bin` and adds that directory to your `PATH`, so open a new terminal before you use it. When a newer version of the CLI comes out, `laravel new` tells you and offers to update it for you.
@@ -70,7 +70,7 @@ To put the new Laravel CLI first on macOS and Linux, move the `PATH` line the in
 <a name="creating-your-application"></a>
 ### Creating your application
 
-Now create your application with `laravel new`. When it asks which language you'd like to use, choose Go. If you'd rather skip the question, such as in a script, pass `--rust`:
+Now create your application with `laravel new`. When it asks which language you'd like to use, choose Go. If you'd rather skip the question, such as in a script, pass `--go`:
 
 ```shell
 laravel new example-app
@@ -84,7 +84,7 @@ The CLI also generates your application's encryption key and sets it as `APP_KEY
 Your `.env` file holds the settings that change between your machine and your servers, such as database URLs and API keys. Since it holds your secrets, don't commit it to source control. The [configuration guide](configuration.md) covers `.env` and the config files in `src/config/`.
 
 > [!NOTE]
-> Your application's library is always named `app`, whatever you call your project, so your imports start with `app::`. To rename your project, change the `name` in the `[package]` section of `Cargo.toml`.
+> Your application's library is always named `app`, whatever you call your project, so your imports start with `app.`. To rename your project, change the `name` in the `[package]` section of `go.mod`.
 
 <a name="databases-and-migrations"></a>
 ### Databases and migrations
@@ -107,7 +107,7 @@ laravel migrate
 
 If the database doesn't exist yet, `migrate` offers to create it.
 
-You may use SQLite or MySQL instead. In `Cargo.toml`, replace the `database-postgres` feature on `laravel-rust` with `database-sqlite` or `database-mysql`. Then point `.env` at your database:
+You may use SQLite or MySQL instead. In `go.mod`, replace the `database-postgres` feature on `laravel-go` with `database-sqlite` or `database-mysql`. Then point `.env` at your database:
 
 ```ini
 DB_CONNECTION=sqlite
@@ -146,7 +146,7 @@ When you're ready to see how your application runs in production, stop Vite, bui
 
 ```shell
 npm run build
-cargo run --release
+go run .
 ```
 
 If you use Inertia [server-side rendering](https://inertiajs.com/docs/v3/advanced/server-side-rendering), set `INERTIA_SSR=true` and build with `npm run build:ssr` instead. Then run `node bootstrap/ssr/app.js` alongside your application.
@@ -159,14 +159,15 @@ When you're ready to put your application on a server, the [deployment guide](de
 <a name="health-checks"></a>
 ### Health checks
 
-Load balancers and uptime monitors often need a way to tell whether your application is running. Your application answers these health checks at `/up`, which responds with a `200` once your application has started. The route is registered in `src/app.rs`, where you may change its path:
+Load balancers and uptime monitors often need a way to tell whether your application is running. Your application answers these health checks at `/up`, which responds with a `200` once your application has started. The route is registered in `main.go`, where you may change its path:
 
-```rust
-.with_routing(|routing, _| {
-    routing
-        .web(routes::web::routes)
-        .api(routes::api::routes)
-        .health("/up");
+```go
+app.WithRouting(func(r *routing.Router) {
+    r.Route("/", routes.Web)
+    r.Route("/api", routes.API)
+    r.Get("/up", func(req *httpx.Request) *httpx.Response {
+        return httpx.Text(200, "OK")
+    })
 })
 ```
 

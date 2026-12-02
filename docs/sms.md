@@ -1,4 +1,4 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # SMS
 
@@ -14,7 +14,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Text messages reach users who aren't looking at their email, which makes them a good fit for sign-in codes and urgent alerts. The `laravel::sms` module sends text messages through [Telnyx](https://telnyx.com) in production, and writes them to your log in development.
+Text messages reach users who aren't looking at their email, which makes them a good fit for sign-in codes and urgent alerts. The `sms` module sends text messages through [Telnyx](https://telnyx.com) in production, and writes them to your log in development.
 
 When you want to reach users on more than one channel, such as an email and a text message about the same paid invoice, send a [notification](notifications.md#sms-messages) instead. Notifications send their text messages with the configuration on this page.
 
@@ -32,7 +32,7 @@ Laravel reads its SMS configuration from these environment variables:
 By default, Laravel uses the `log` sender so new applications never send real text messages until you configure Telnyx. It logs each recipient at `info` and the message body at `debug`. To view message bodies locally, such as sign-in codes during development, raise the log level for SMS:
 
 ```ini
-LOG_LEVEL=info,laravel::sms=debug
+LOG_LEVEL=info,laravelgo/sms=debug
 ```
 
 <a name="telnyx"></a>
@@ -53,65 +53,79 @@ Telnyx needs to know which number a message comes from, so set `SMS_FROM`, `TELN
 <a name="adding-senders"></a>
 ### Adding senders
 
-If your application needs a second Telnyx account or messaging profile, such as separating on-call alerts from customer messages, register a named sender in `src/app.rs`:
+If your application needs a second Telnyx account or messaging profile, such as separating on-call alerts from customer messages, register a named sender in `app/app.go`:
 
-```rust
-use laravel::config::sms::Telnyx;
+```go
+import (
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/sms/telnyx"
+)
 
-Application::configure()
-    .with_config(|config, env| {
-        let key: String = env.get("TELNYX_ALERTS_KEY").unwrap_or_default();
+foundation.New(func(app *foundation.Application) {
+    app.Configure(func(config *config.Config) {
+        key := config.Env("TELNYX_ALERTS_KEY", "")
 
-        config.sms.add_sender(
-            "alerts",
-            Telnyx::new(key)
-                .messaging_profile_id("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61")
-                .from("+15555550150"),
-        );
+        config.SMS.AddSender("alerts", telnyx.New(key).
+            MessagingProfileID("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61").
+            From("+15555550150"))
     })
+})
 ```
 
 A sender's `from` number replaces `SMS_FROM` for its messages, falling back to `SMS_FROM` when unset. Setting a number [on the message itself](#sending-messages) overrides both.
 
 To send through the `alerts` sender, name it with `sender`. It works with `send` and `queue`:
 
-```rust
-use laravel::sms;
+```go
+import "github.com/deonthomasgy/laravel-go/framework/sms"
 
-sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
+err := sms.To("+15555550123").Sender("alerts").Send(ctx, "The deploy finished.")
 ```
 
 <a name="sending-messages"></a>
 ## Sending messages
 
-To send a text message, pass the recipient's number to `sms::to` and the body to `send`. For example, suppose your application has an `Order` [model](models.md) and a nullable `phone` column on `users`:
+To send a text message, pass the recipient's number to `sms.To` and the body to `send`. For example, suppose your application has an `Order` [model](models.md) and a nullable `phone` column on `users`:
 
-```rust
-use laravel::prelude::*;
-use laravel::sms;
+```go
+import (
+    "fmt"
+    "github.com/deonthomasgy/laravel-go/framework/httpx"
+    "github.com/deonthomasgy/laravel-go/framework/sms"
+)
 
-pub async fn ship(Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    let order = Order::find_or_fail(id).await?;
-    let customer = User::find_or_fail(order.user_id).await?;
+func Ship(request *httpx.Request) *httpx.Response {
+    id := request.Param("id")
+    order, err := Order.FindOrFail(request.Context(), id)
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
+
+    customer, err := User.FindOrFail(request.Context(), order.UserID)
+    if err != nil {
+        return httpx.JSONError(err, 500)
+    }
 
     // Ship the order...
 
-    if let Some(phone) = &customer.phone {
-        sms::to(phone).send(format!("Order #{} has shipped.", order.id)).await?;
+    if customer.Phone != "" {
+        err := sms.To(customer.Phone).Send(request.Context(), fmt.Sprintf("Order #%v has shipped.", order.ID))
+        if err != nil {
+            return httpx.JSONError(err, 500)
+        }
     }
 
-    Ok(Redirect::back())
+    return httpx.Redirect().Back()
 }
 ```
 
-`send` waits for the provider to accept the message. To send from a number other than `SMS_FROM`, pass an `sms::Message`:
+`send` waits for the provider to accept the message. To send from a number other than `SMS_FROM`, pass an `sms.Message`:
 
-```rust
-use laravel::sms::{self, Message};
+```go
+import "github.com/deonthomasgy/laravel-go/framework/sms"
 
-sms::to("+15555550123")
-    .send(Message::new("Your order shipped.").from("+15555550199"))
-    .await?;
+err := sms.To("+15555550123").
+    Send(ctx, sms.NewMessage("Your order shipped.").From("+15555550199"))
 ```
 
 Laravel validates the recipient and body before calling Telnyx, so an invalid number or empty message fails immediately at the `send` call. Messages are not automatically truncated: Telnyx splits long messages into multiple segments and bills per segment (up to 160 characters for GSM text, or 70 characters when emoji or non-GSM characters are included), so keep alerts and verification codes concise.
@@ -119,7 +133,7 @@ Laravel validates the recipient and body before calling Telnyx, so an invalid nu
 <a name="phone-numbers"></a>
 ### Phone numbers
 
-Recipient phone numbers must be in E.164 format with a leading `+` and country code, such as `+15555550123`. `sms::to` accepts `&str`, `String`, or `PhoneNumber` and strips formatting characters such as spaces, dashes, dots, and parentheses (so `+1 (555) 555-0123` is valid).
+Recipient phone numbers must be in E.164 format with a leading `+` and country code, such as `+15555550123`. `sms.To` accepts `string`, `string`, or `PhoneNumber` and strips formatting characters such as spaces, dashes, dots, and parentheses (so `+1 (555) 555-0123` is valid).
 
 Numbers without a country code (such as `555-0123`) fail validation because national numbers are ambiguous across countries, so store user phone numbers in E.164 format when collected.
 
@@ -128,15 +142,17 @@ Numbers without a country code (such as `555-0123`) fail validation because nati
 
 Sending SMS synchronously during a request adds external network latency and ties the request's success to Telnyx availability. Call `queue` instead to deliver messages through a [queue worker](queues.md#running-the-worker) with automatic retries on failure. Before awaiting, you may delay delivery or pick a specific queue:
 
-```rust
-use laravel::sms;
-use laravel::time::ToSpan;
+```go
+import (
+    "time"
+    "github.com/deonthomasgy/laravel-go/framework/sms"
+)
 
-sms::to("+15555550123")
-    .queue("Your order shipped.")
-    .delay(5.minutes())
-    .on_queue("sms")
-    .await?;
+err := sms.To("+15555550123").
+    Queue("Your order shipped.").
+    Delay(5 * time.Minute).
+    OnQueue("sms").
+    Dispatch(ctx)
 ```
 
 The job holds the message encrypted with your application key, so you may queue sign-in codes. Like every job, it waits for the current [database transaction](queues.md#database-transactions) to commit, and a rollback discards it. A retry doesn't text the customer twice, because every attempt sends Telnyx the same idempotency key.
@@ -144,32 +160,35 @@ The job holds the message encrypted with your application key, so you may queue 
 <a name="testing"></a>
 ## Testing
 
-You don't want your test suite texting real phones. `sms::fake()` records messages instead of sending them, and checks each one as a real send would, so an invalid number still fails the test:
+You don't want your test suite texting real phones. `sms.Fake()` records messages instead of sending them, and checks each one as a real send would, so an invalid number still fails the test:
 
-```rust
-use laravel::model::create;
-use laravel::sms;
-use laravel::testing::prelude::*;
+```go
+import (
+    "fmt"
+    "strings"
+    "testing"
+    "github.com/deonthomasgy/laravel-go/framework/foundation"
+    "github.com/deonthomasgy/laravel-go/framework/sms"
+    "github.com/deonthomasgy/laravel-go/framework/testing"
+)
 
-#[laravel::test]
-async fn customers_hear_when_their_order_ships(app: Application) -> laravel::Result<()> {
-    let user = create!(User {
-        name: "Taylor",
-        email: "taylor@laravel.com",
-        password: "password",
-        phone: "+15555550123",
+func TestCustomersHearWhenTheirOrderShips(t *testing.T) {
+    app := foundation.App()
+    user := User.Create(map[string]any{
+        "name":     "Taylor",
+        "email":    "taylor@laravel.com",
+        "password": "password",
+        "phone":    "+15555550123",
     })
-    .await?;
-    let order = create!(Order { user_id: user.id, total: 2500 }).await?;
-    let sms = sms::fake();
+    order := Order.Create(map[string]any{"user_id": user.ID, "total": 2500})
+    s := sms.Fake()
 
-    app.post(format!("/orders/{}/ship", order.id)).await.assert_redirect();
+    testing.Post(app, fmt.Sprintf("/orders/%v/ship", order.ID)).
+        AssertRedirect()
 
-    sms.assert_sent_where(|message| {
-        message.to() == "+15555550123" && message.text().contains("has shipped")
-    });
-
-    Ok(())
+    s.AssertSentWhere(func(message *sms.Message) bool {
+        return message.To == "+15555550123" && strings.Contains(message.Text, "has shipped")
+    })
 }
 ```
 
@@ -177,13 +196,15 @@ The fake counts `send` as sent and `queue` as queued, and has assertions for eac
 
 | Method | Asserts or returns |
 | --- | --- |
-| `assert_sent_where(predicate)`, `assert_queued_where(predicate)` | A sent, or queued, message matches the predicate |
-| `assert_sent_times(count)`, `assert_queued_times(count)` | Exactly `count` messages were sent, or queued |
-| `assert_nothing_sent()` | No message was sent or queued |
+| `AssertSentWhere(predicate)`, `AssertQueuedWhere(predicate)` | A sent, or queued, message matches the predicate |
+| `AssertSentTimes(count)`, `AssertQueuedTimes(count)` | Exactly `count` messages were sent, or queued |
+| `AssertNothingSent()` | No message was sent or queued |
 | `sent()`, `queued()` | Each sent, or queued, message, in order |
 
 The predicate receives the message, with `to()`, `from()`, and `text()`. A queued message also has `connection()`, `queue()`, and `delay()`, so you may check where its job would go:
 
-```rust
-sms.assert_queued_where(|message| message.queue() == "sms" && message.delay() == 5.minutes());
+```go
+sms.AssertQueuedWhere(func(message *sms.Message) bool {
+    return message.Queue == "sms" && message.Delay == 5*time.Minute
+})
 ```

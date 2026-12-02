@@ -1,10 +1,10 @@
-> **Laravel Go status:** This subsystem is planned. The reference examples are preserved exactly from the Laravel documentation so the intended behavior remains clear while the Go API is developed.
+> **Laravel Go status:** This subsystem is planned. The examples show the intended Go APIs for Laravel Go and mirror the behavior of the Laravel reference implementation.
 
 # Service Container
 
 - [Introduction](#introduction)
 - [Registering services](#registering-services)
-    - [Registering services in `src/app.rs`](#registering-services-in-app)
+    - [Registering services in `app.go`](#registering-services-in-app)
     - [Building a fresh service each time](#building-a-fresh-service-each-time)
     - [Depending on other services](#depending-on-other-services)
     - [Trait contracts](#trait-contracts)
@@ -25,140 +25,151 @@ Many Go frameworks keep shared values in a single application state struct, such
 
 A handler that takes `Inject<Stripe>` doesn't need to know where the API key comes from or how the client is built. And in tests, you may [swap the service](testing.md#swapping-services) for a fake without changing the handler.
 
-Laravel registers its own services, such as the database, the cache, and the mailer, and you reach them through helpers such as `laravel::mail::to(..)`. You'll use the container for the services your application adds.
+Laravel registers its own services, such as the database, the cache, and the mailer, and you reach them through helpers such as `mail.To(user)`. You'll use the container for the services your application adds.
 
-Reserve the container for types that hold configuration, external clients, shared state, or a [trait contract](#trait-contracts) you want to swap in tests. Stateless domain logic, such as placing an order or building an export, doesn't need an empty struct registered as a singleton. Write plain `pub async fn` functions in a module such as `src/orders.rs` instead, and call your models, helpers such as `laravel::mail::to(..)`, or [`laravel::resolve`](#anywhere-else) directly from them.
+Reserve the container for types that hold configuration, external clients, shared state, or a [interface contract](#trait-contracts) you want to swap in tests. Stateless domain logic, such as placing an order or building an export, doesn't need an empty struct registered as a singleton. Write plain `func` functions in a module such as `orders.go` instead, and call your models, helpers such as `mail.To(user)`, or [`container.Resolve`](#anywhere-else) directly from them.
 
 <a name="registering-services"></a>
 ## Registering services
 
 Say your application charges cards through Stripe. The client needs your Stripe key, which a [configuration section](configuration.md#your-own-config-sections) reads from the environment. This file defines the client and its configuration section:
 
-```rust
-// src/services/stripe.rs
-use laravel::config::Section;
-use laravel::http::client;
+```go
+// services/stripe.go
+package services
 
-#[derive(Clone, Section)]
-pub struct StripeConfig {
-    #[env("STRIPE_KEY", required)]
-    pub key: String,
+import (
+	"context"
+	"strconv"
+	"github.com/deonthomasgy/laravel-go/framework/http/client"
+)
+
+type StripeConfig struct {
+	Key string `env:"STRIPE_KEY,required"`
 }
 
-pub struct Stripe {
-    key: String,
+type Stripe struct {
+	key string
 }
 
-impl Stripe {
-    pub fn new(key: &str) -> Self {
-        Self { key: key.to_owned() }
-    }
+func NewStripe(key string) *Stripe {
+	return &Stripe{key: key}
+}
 
-    pub async fn charge(&self, cents: u64) -> laravel::Result<()> {
-        client::post("https://api.stripe.com/v1/payment_intents")
-            .token(&self.key)
-            .form([("amount", cents.to_string()), ("currency", "usd".to_owned())])
-            .await?;
+func (s *Stripe) Charge(ctx context.Context, cents uint64) error {
+	_, err := client.Post(ctx, "https://api.stripe.com/v1/payment_intents").
+		Token(s.key).
+		Form(map[string]string{
+			"amount":   strconv.FormatUint(cents, 10),
+			"currency": "usd",
+		}).
+		Send()
 
-        Ok(())
-    }
+	return err
 }
 ```
 
 <a name="registering-services-in-app"></a>
-### Registering services in `src/app.rs`
+### Registering services in `app.go`
 
-Register the service in `src/app.rs` with `with_services`. `singleton` registers an async factory that runs the first time something asks for the service:
+Register the service in `app.go` with `WithServices`. `singleton` registers an asynchronous factory that runs the first time something asks for the service:
 
-```rust
-// src/app.rs
-use laravel::Application;
-use laravel::foundation::ApplicationBuilder;
+```go
+// app.go
+package app
 
-use crate::services::stripe::{Stripe, StripeConfig};
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/config"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-pub fn configure() -> ApplicationBuilder {
-    Application::configure().with_services(|app| {
-        app.singleton(async |app| {
-            let key = &app.config().section::<StripeConfig>().key;
+func Configure() *foundation.ApplicationBuilder {
+	return foundation.New().WithServices(func(app *foundation.Application) {
+		app.Singleton(func(app *foundation.Application) (*services.Stripe, error) {
+			var cfg services.StripeConfig
+			config.Section(app.Config(), &cfg)
 
-            Ok(Stripe::new(key))
-        });
-    })
+			return services.NewStripe(cfg.Key), nil
+		})
+	})
 }
 ```
 
-Any handler can now take an `Inject<Stripe>`. The factory receives the container, so it may read your configuration with `app.config()`. It returns a `laravel::Result`, so you may use `?`. If it fails, the code that asked gets the error, and the next request tries again.
+Any handler can now take an `Inject<Stripe>`. The factory receives the container, so it may read your configuration with `app.config()`. It returns a `error`, so you may use `?`. If it fails, the code that asked gets the error, and the next request tries again.
 
 When a service needs nothing from your configuration or other services, you may build it yourself and register the finished value with `instance`. This `Pricing` calculator only needs your tax rate:
 
-```rust
-// src/app.rs
-use crate::services::pricing::Pricing;
+```go
+// app.go
+import "github.com/deonthomasgy/laravel-go/app/services"
 
-app.instance(Pricing::new(0.07));
+app.Instance(services.NewPricing(0.07))
 ```
 
 Handlers then take `Inject<Pricing>`, the same as for a service built by a factory. To build a new service every time something asks for it, use `bind`, as [Building a fresh service each time](#building-a-fresh-service-each-time) describes.
 
 > [!NOTE]
-> Register the service itself, such as `Stripe`, rather than an `Arc<Stripe>`. The container already shares one instance, and `Inject<Stripe>` looks for it under `Stripe`. Keep `Arc<T>` for the fields of services that [depend on other services](#depending-on-other-services).
+> Register the service itself, such as `Stripe`, rather than an `*Stripe`. The container already shares one instance, and `Inject<Stripe>` looks for it under `Stripe`. Keep `Arc<T>` for the fields of services that [depend on other services](#depending-on-other-services).
 
 <a name="building-a-fresh-service-each-time"></a>
 ### Building a fresh service each time
 
 `singleton` builds one service and shares it with every request, which suits a payment client or anything else that works the same for every request. When a service needs something from the current request, such as the tenant or the logged-in user, register it with `bind` instead. Its factory runs every time something asks for the service, inside the request that asks, so it may read that request's [context values](context.md#adding-to-the-context). This `TenantReports` service is built for the tenant the current request belongs to:
 
-```rust
-// src/app.rs
-use laravel::context;
+```go
+// app.go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/context"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-use crate::services::reports::TenantReports;
+app.Bind(func(app *foundation.Application) (*services.TenantReports, error) {
+	tenant := context.Get[string](app.Context(), "tenant")
 
-app.bind(async |_app| {
-    let tenant: Option<String> = context::get("tenant");
-
-    Ok(TenantReports::new(tenant))
-});
+	return services.NewTenantReports(tenant), nil
+})
 ```
 
-For a [trait contract](#trait-contracts), use `bind_as`. To register a fresh-each-time service next to its code instead of in `src/app.rs`, use the [`#[bind]` attribute](#service-functions).
+For a [interface contract](#trait-contracts), use `Bind`. To register a fresh-each-time service next to its code instead of in `app.go`, use the [`app.Bind` attribute](#service-functions).
 
 <a name="depending-on-other-services"></a>
 ### Depending on other services
 
 Services often need other services. A checkout, for example, needs Stripe to take payments. Keep the other service in an `Arc<T>` field:
 
-```rust
-// src/services/checkout.rs
-use std::sync::Arc;
+```go
+// services/checkout.go
+package services
 
-use crate::services::stripe::Stripe;
+import "context"
 
-pub struct Checkout {
-    stripe: Arc<Stripe>,
+type Checkout struct {
+	stripe *Stripe
 }
 
-impl Checkout {
-    pub fn new(stripe: Arc<Stripe>) -> Self {
-        Self { stripe }
-    }
+func NewCheckout(stripe *Stripe) *Checkout {
+	return &Checkout{stripe: stripe}
+}
 
-    pub async fn pay(&self, cents: u64) -> laravel::Result<()> {
-        self.stripe.charge(cents).await
-    }
+func (c *Checkout) Pay(ctx context.Context, cents uint64) error {
+	return c.stripe.Charge(ctx, cents)
 }
 ```
 
 In the factory, resolve the other service from the container. `resolve` returns it as an `Arc<T>`, ready to keep in a field:
 
-```rust
-// src/app.rs
-app.singleton(async |app| {
-    let stripe = app.resolve::<Stripe>().await?;
+```go
+// app.go
+app.Singleton(func(app *foundation.Application) (*services.Checkout, error) {
+	stripe, err := container.Resolve[*services.Stripe](app.Context())
+	if err != nil {
+		return nil, err
+	}
 
-    Ok(Checkout::new(stripe))
-});
+	return services.NewCheckout(stripe), nil
+})
 ```
 
 `Checkout` shares the same `Stripe` as every handler that takes `Inject<Stripe>`.
@@ -166,151 +177,143 @@ app.singleton(async |app| {
 <a name="trait-contracts"></a>
 ### Trait contracts
 
-Sometimes you'd like code to use a service without naming its implementation. Say your application looks up addresses through a geocoder. It uses Mapbox today, but you might move to Google Maps later. Register the geocoder under a trait contract, and your handlers ask for `Inject<dyn Geocoder>`. Switching to Google Maps then changes one registration and no handlers.
+Sometimes you'd like code to use a service without naming its implementation. Say your application looks up addresses through a geocoder. It uses Mapbox today, but you might move to Google Maps later. Register the geocoder under a interface contract, and your handlers ask for `Inject<dyn Geocoder>`. Switching to Google Maps then changes one registration and no handlers.
 
-Go can't call `async fn` trait methods through `dyn Trait`, so add the `async-trait` crate to your `Cargo.toml` and put `#[async_trait]` on the trait and on each implementation:
+Go can't call `func` trait methods through `dyn Trait`, so add the `asynchronous-trait` package to your `go.mod` and put `interface` on the trait and on each implementation:
 
 ```toml
-[dependencies]
-async-trait = "0.1"
+require github.com/deonthomasgy/laravel-go v0.1.0
 ```
 
 Define the contract:
 
-```rust
-// src/services/geocoder.rs
-use async_trait::async_trait;
+```go
+// services/geocoder.go
+package services
 
-pub struct Coordinates {
-    pub latitude: f64,
-    pub longitude: f64,
+import "context"
+
+type Coordinates struct {
+	Latitude  float64
+	Longitude float64
 }
 
-#[async_trait]
-pub trait Geocoder: Send + Sync {
-    async fn locate(&self, address: &str) -> laravel::Result<Coordinates>;
+type Geocoder interface {
+	Locate(ctx context.Context, address string) (Coordinates, error)
 }
 ```
 
 Then implement it for Mapbox:
 
-```rust
-// src/services/mapbox.rs
-use async_trait::async_trait;
-use laravel::config::Section;
+```go
+// services/mapbox.go
+package services
 
-use crate::services::geocoder::{Coordinates, Geocoder};
+import "context"
 
-#[derive(Clone, Section)]
-pub struct MapboxConfig {
-    #[env("MAPBOX_TOKEN", required)]
-    pub token: String,
+type MapboxConfig struct {
+	Token string `env:"MAPBOX_TOKEN,required"`
 }
 
-pub struct Mapbox {
-    token: String,
+type Mapbox struct {
+	token string
 }
 
-impl Mapbox {
-    pub fn new(token: &str) -> Self {
-        Self { token: token.to_owned() }
-    }
+func NewMapbox(token string) *Mapbox {
+	return &Mapbox{token: token}
 }
 
-#[async_trait]
-impl Geocoder for Mapbox {
-    async fn locate(&self, address: &str) -> laravel::Result<Coordinates> {
-        // Fetch the address's coordinates from Mapbox's API...
-    }
+func (m *Mapbox) Locate(ctx context.Context, address string) (Coordinates, error) {
+	// Fetch the address's coordinates from Mapbox's API...
 }
 ```
 
-Register it with `singleton_as`, whose factory returns the service as an `Arc<dyn Geocoder>`:
+Register it with `Singleton`, whose factory returns the service as an `Arc<dyn Geocoder>`:
 
-```rust
-// src/app.rs
-use std::sync::Arc;
+```go
+// app.go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/config"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-use crate::services::geocoder::Geocoder;
-use crate::services::mapbox::{Mapbox, MapboxConfig};
+app.Singleton(new(services.Geocoder), func(app *foundation.Application) (any, error) {
+	var cfg services.MapboxConfig
+	config.Section(app.Config(), &cfg)
 
-app.singleton_as(async |app| {
-    let token = &app.config().section::<MapboxConfig>().token;
-
-    Ok(Arc::new(Mapbox::new(token)) as Arc<dyn Geocoder>)
-});
+	return services.NewMapbox(cfg.Token), nil
+})
 ```
 
 Now your handlers can ask for the contract instead of Mapbox itself. This one looks up an address without knowing which service answers:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+	"fmt"
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/container"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-use crate::services::geocoder::Geocoder;
+func Show(r *httpx.Request) *httpx.Response {
+	geocoder := container.Resolve[services.Geocoder](r.Context())
+	place, err := geocoder.Locate(r.Context(), "1600 Pennsylvania Ave NW, Washington, DC")
+	if err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-pub async fn show(geocoder: Inject<dyn Geocoder>) -> laravel::Result<String> {
-    let place = geocoder.locate("1600 Pennsylvania Ave NW, Washington, DC").await?;
-
-    Ok(format!("{}, {}", place.latitude, place.longitude))
+	return httpx.Text(fmt.Sprintf("%f, %f", place.Latitude, place.Longitude))
 }
 ```
 
-To move to Google Maps, implement `Geocoder` for a `GoogleMaps` service and change the registration. The handlers stay as they are. If you also register `Mapbox` itself, register the contract separately: the container never binds a struct's traits on its own. For a value you've already built, use `instance_as`.
+To move to Google Maps, implement `Geocoder` for a `GoogleMaps` service and change the registration. The handlers stay as they are. If you also register `Mapbox` itself, register the contract separately: the container never binds a struct's traits on its own. For a value you've already built, use `Instance`.
 
-Contracts make your tests simpler too. In a test, you may swap in a fake geocoder that returns fixed coordinates, so your tests never call Mapbox, and Mapbox needs no test-only code of its own. The testing guide's [swapping services](testing.md#swapping-services) section shows how, with `swap_as`.
+Contracts make your tests simpler too. In a test, you may swap in a fake geocoder that returns fixed coordinates, so your tests never call Mapbox, and Mapbox needs no test-only code of its own. The testing guide's [swapping services](testing.md#swapping-services) section shows how, with `Swap`.
 
 <a name="replacing-a-service"></a>
 ### Replacing a service
 
 Registering the same type again replaces the earlier registration. Your application's services register after every package's, so you may replace a package's service, such as a `Stripe` client from a billing package, with your own:
 
-```rust
-// src/app.rs
-Application::configure().with_services(|app| {
-    app.instance(Stripe::new("sk_test_..."));
+```go
+// app.go
+foundation.New().WithServices(func(app *foundation.Application) {
+	app.Instance(services.NewStripe("sk_test_..."))
 })
 ```
 
 <a name="service-functions"></a>
 ### Registering services with attributes
 
-Each service you register in `src/app.rs` adds another factory to that file, so it can get long. The `#[singleton]` and `#[bind]` attributes let you register a service next to its code instead. Mark an async function with `#[singleton]`, and it becomes the factory for the service it returns. The function takes what the service needs as arguments, the same way a handler does: configuration sections as `Section<T>`, and other services as `Inject<T>`.
+Each service you register in `app.go` adds another factory to that file, so it can get long. The `app.Singleton` and `app.Bind` attributes let you register a service next to its code instead. Mark an asynchronous function with `app.Singleton`, and it becomes the factory for the service it returns. The function takes what the service needs as arguments, the same way a handler does: configuration sections as `Section<T>`, and other services as `Inject<T>`.
 
-This function registers the same `Stripe` service, from `src/services/stripe.rs`:
+This function registers the same `Stripe` service, from `services/stripe.go`:
 
-```rust
-// src/services/stripe.rs
-use laravel::container::singleton;
-
-#[singleton]
-async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
-    Ok(Stripe::new(&config.key))
+```go
+// services/stripe.go
+func StripeProvider(cfg services.StripeConfig) (*Stripe, error) {
+	return NewStripe(cfg.Key), nil
 }
 ```
 
-To [build a fresh service each time](#building-a-fresh-service-each-time) something asks for it, use `#[bind]` instead:
+To [build a fresh service each time](#building-a-fresh-service-each-time) something asks for it, use `app.Bind` instead:
 
-```rust
-// src/services/reports.rs
-use laravel::container::bind;
-
-#[bind]
-async fn tenant_reports() -> laravel::Result<TenantReports> {
-    Ok(TenantReports::new(laravel::context::get("tenant")))
+```go
+// services/reports.go
+func TenantReportsProvider(ctx context.Context) (*TenantReports, error) {
+	return NewTenantReports(context.Get[string](ctx, "tenant")), nil
 }
 ```
 
-Laravel finds these services on its own, so you don't register them in `src/app.rs`. They may live in any module, as long as the module is declared, such as with `pub mod services;` in `src/lib.rs`. Go only compiles declared modules, so Laravel never sees a service in a file you haven't declared.
+Laravel finds these services on its own, so you don't register them in `app.go`. They may live in any module, as long as the module is declared, such as with `import "./services"` in `main.go`. Go only compiles declared modules, so Laravel never sees a service in a file you haven't declared.
 
-To register the service under a [trait contract](#trait-contracts) too, name the contract with `as`. This function registers the Mapbox geocoder from that section, in place of its `singleton_as` call in `src/app.rs`:
+To register the service under a [interface contract](#trait-contracts) too, name the contract with `as`. This function registers the Mapbox geocoder from that section, in place of its `Singleton` call in `app.go`:
 
-```rust
-// src/services/mapbox.rs
-use laravel::container::singleton;
-
-#[singleton(as = dyn Geocoder)]
-async fn mapbox(config: Section<MapboxConfig>) -> laravel::Result<Mapbox> {
-    Ok(Mapbox::new(&config.token))
+```go
+// services/mapbox.go
+func MapboxProvider(cfg services.MapboxConfig) (Geocoder, error) {
+	return NewMapbox(cfg.Token), nil
 }
 ```
 
@@ -324,15 +327,20 @@ Handlers that take `Inject<dyn Geocoder>` and handlers that take `Inject<Mapbox>
 
 Handlers take an `Inject<T>` argument, which dereferences to the service:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/container"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-use crate::services::stripe::Stripe;
+func Store(r *httpx.Request) *httpx.Response {
+	stripe := container.Resolve[*services.Stripe](r.Context())
+	if err := stripe.Charge(r.Context(), 2000); err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-pub async fn store(stripe: Inject<Stripe>) -> laravel::Result<Redirect> {
-    stripe.charge(2_000).await?;
-
-    Ok(Redirect::back())
+	return httpx.Redirect().Back()
 }
 ```
 
@@ -341,35 +349,43 @@ pub async fn store(stripe: Inject<Stripe>) -> laravel::Result<Redirect> {
 <a name="anywhere-else"></a>
 ### Anywhere else
 
-Code without handler arguments, such as a scheduled task or the closure given to [`once`](context.md#memoizing-with-once), can call `laravel::resolve`. Resolving may build the service, so `.await` it:
+Code without handler arguments, such as a scheduled task or the closure given to [`once`](context.md#memoizing-with-once), can call `container.Resolve`. Resolving may build the service, so `` it:
 
-```rust
-use crate::services::stripe::Stripe;
+```go
+import (
+	"context"
+	"github.com/deonthomasgy/laravel-go/framework/container"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-pub async fn charge_monthly_fee() -> laravel::Result<()> {
-    let stripe = laravel::resolve::<Stripe>().await?;
+func ChargeMonthlyFee(ctx context.Context) error {
+	stripe, err := container.Resolve[*services.Stripe](ctx)
+	if err != nil {
+		return err
+	}
 
-    stripe.charge(1_000).await
+	return stripe.Charge(ctx, 1000)
 }
 ```
 
-`laravel::resolve` works anywhere your application runs: in requests, commands, jobs, boot hooks, and tests.
+`container.Resolve` works anywhere your application runs: in requests, commands, jobs, boot hooks, and tests.
 
 <a name="when-the-application-boots"></a>
 ### When the application boots
 
-Laravel builds each service the first time something uses it, not when the application boots. If a factory fails, such as when its server is down, the first request that needs the service fails. To build a service at boot instead, resolve it in a `booted` callback in `src/app.rs`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
+Laravel builds each service the first time something uses it, not when the application boots. If a factory fails, such as when its server is down, the first request that needs the service fails. To build a service at boot instead, resolve it in a `booted` callback in `app.go`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
 
-```rust
-// src/app.rs
-use laravel::Application;
+```go
+// app.go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/foundation"
+	"github.com/deonthomasgy/laravel-go/framework/container"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-use crate::services::stripe::Stripe;
-
-Application::configure().booted(async |app| {
-    app.resolve::<Stripe>().await?;
-
-    Ok(())
+foundation.New().Booted(func(app *foundation.Application) error {
+	_, err := container.Resolve[*services.Stripe](app.Context())
+	return err
 })
 ```
 
@@ -378,54 +394,62 @@ Application::configure().booted(async |app| {
 
 A singleton serves every request for as long as your application runs, and `Inject<T>` gives each request a shared reference to it, as an `Arc` would. So a service's fields hold what every request shares, never anything about one request. Pass the current user and other per-request values to its methods instead:
 
-```rust
-// src/services/checkout.rs
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+```go
+// services/checkout.go
+package services
 
-use crate::models::User;
-use crate::services::stripe::Stripe;
+import (
+	"context"
+	"sync/atomic"
+	"github.com/deonthomasgy/laravel-go/framework/logging"
+	"github.com/deonthomasgy/laravel-go/app/models"
+)
 
-pub struct Checkout {
-    stripe: Arc<Stripe>,
-    orders: AtomicU64,
+type Checkout struct {
+	stripe *Stripe
+	orders uint64
 }
 
-impl Checkout {
-    pub fn new(stripe: Arc<Stripe>) -> Self {
-        Self { stripe, orders: AtomicU64::new(0) }
-    }
+func NewCheckout(stripe *Stripe) *Checkout {
+	return &Checkout{stripe: stripe}
+}
 
-    pub async fn pay(&self, user: &User, cents: u64) -> laravel::Result<()> {
-        self.stripe.charge(cents).await?;
-        self.orders.fetch_add(1, Ordering::Relaxed);
+func (c *Checkout) Pay(ctx context.Context, user *models.User, cents uint64) error {
+	if err := c.stripe.Charge(ctx, cents); err != nil {
+		return err
+	}
+	atomic.AddUint64(&c.orders, 1)
 
-        tracing::info!(user.id = user.id, cents, "Checkout complete");
+	logging.Info(ctx, "Checkout complete", "user_id", user.ID, "cents", cents)
 
-        Ok(())
-    }
+	return nil
 }
 ```
 
 The handler passes in the logged-in user, so two customers checking out at the same moment never see each other's details:
 
-```rust
-use laravel::prelude::*;
+```go
+import (
+	"github.com/deonthomasgy/laravel-go/framework/httpx"
+	"github.com/deonthomasgy/laravel-go/framework/container"
+	"github.com/deonthomasgy/laravel-go/framework/auth"
+	"github.com/deonthomasgy/laravel-go/app/models"
+	"github.com/deonthomasgy/laravel-go/app/services"
+)
 
-use crate::models::User;
-use crate::services::checkout::Checkout;
+func Store(r *httpx.Request) *httpx.Response {
+	user := auth.User[*models.User](r.Context())
+	checkout := container.Resolve[*services.Checkout](r.Context())
 
-pub async fn store(
-    user: Authenticated<User>,
-    checkout: Inject<Checkout>,
-) -> laravel::Result<Redirect> {
-    checkout.pay(&user, 2_000).await?;
+	if err := checkout.Pay(r.Context(), user, 2000); err != nil {
+		return httpx.JSONError(err, 500)
+	}
 
-    Ok(Redirect::back())
+	return httpx.Redirect().Back()
 }
 ```
 
-`orders` counts every order the service takes, across all requests. `pay` only has `&self`, so the count is an `AtomicU64`, which it can update through a shared reference. For other data a service changes as it runs, use a `Mutex`, as you would for any value shared between threads.
+`orders` counts every order the service takes, across all requests. `pay` only has `(s *Stripe)`, so the count is an `AtomicU64`, which it can update through a shared reference. For other data a service changes as it runs, use a `Mutex`, as you would for any value shared between threads.
 
 > [!NOTE]
-> A handler that holds a standard `Mutex` lock across an `.await` doesn't compile, and the error points at its route: "this function can't handle requests". Add [`#[laravel::routing::debug_handler]`](handlers.md#when-a-function-cant-handle-requests) to the handler, and the compiler names the lock. Release the lock before the `.await`, or use `tokio::sync::Mutex` if you need to hold it.
+> A handler that holds a standard `Mutex` lock across an `` doesn't compile, and the error points at its route: "this function can't handle requests". Add [``](handlers.md#when-a-function-cant-handle-requests) to the handler, and the compiler names the lock. Release the lock before the ``, or use `sync.Mutex` if you need to hold it.
