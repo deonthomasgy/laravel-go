@@ -10,6 +10,9 @@ hero:
       text: Get Started
       link: /installation
     - theme: alt
+      text: View Benchmarks
+      link: /benchmark/
+    - theme: alt
       text: View on GitHub
       link: https://github.com/deonthomasgy/laravel-go
 

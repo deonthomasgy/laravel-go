@@ -1,70 +1,130 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Laravel Go vs Laravel for Rust — Benchmark</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: light;
+    --bg:#fdfdfc; --panel:#ffffff; --panel2:#f9f9f8; --panel3:#f1f0ef;
+    --line:#e9e8e6; --line-strong:#dad9d6;
+    --text:#21201c; --muted:#63635e; --muted-light:#8d8d86;
+    --go:#f53003; --rust:#21201c; --good:#16845b; --bar-label:#63635e;
+    --shadow:0 1px 1px rgba(33,32,28,.05);
+  }
   [data-theme="dark"] {
-    --bg:#0c0f14; --panel:#131822; --panel2:#0f141d; --line:#232c3b;
-    --text:#e6ebf2; --muted:#8b98ab; --go:#00add8; --rust:#ff4b3e;
-    --good:#3ecf8e; --bar-label:#aeb9c9;
+    color-scheme: dark;
+    --bg:#111110; --panel:#191918; --panel2:#222221; --panel3:#2a2a28;
+    --line:#31312e; --line-strong:#3b3a37;
+    --text:#eeeeec; --muted:#b5b3ad; --muted-light:#7c7b74;
+    --go:#ff4b2b; --rust:#eeeeec; --good:#55c99a; --bar-label:#b5b3ad;
+    --shadow:none;
   }
-  [data-theme="light"] {
-    --bg:#f6f7f9; --panel:#ffffff; --panel2:#f0f2f5; --line:#dde2ea;
-    --text:#171c26; --muted:#5b6675; --go:#008fb3; --rust:#d63a2f;
-    --good:#1d9e6f; --bar-label:#4a5566;
-  }
-  * { box-sizing: border-box; }
+  * { box-sizing:border-box; }
+  html { background:var(--bg); }
   body { margin:0; background:var(--bg); color:var(--text);
-    font:15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  .wrap { max-width:1080px; margin:0 auto; padding:2rem 1.25rem 4rem; }
-  header { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:.25rem; }
-  h1 { font-size:1.6rem; margin:0; letter-spacing:-.02em; }
-  h2 { font-size:1.1rem; margin:0 0 .25rem; }
-  .sub { color:var(--muted); margin:0 0 1.5rem; }
-  .grow { flex:1; }
-  button.toggle { background:var(--panel); color:var(--text); border:1px solid var(--line);
-    border-radius:8px; padding:.4rem .8rem; cursor:pointer; font:inherit; }
-  .badge { display:inline-block; background:var(--panel2); border:1px solid var(--line);
-    border-radius:999px; padding:.15rem .7rem; font-size:.8rem; color:var(--muted); }
+    font:15px/1.6 "Timeless Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing:antialiased; }
+  a { color:inherit; }
+  .site-header { height:4rem; border-bottom:1px solid var(--line); background:var(--panel); }
+  .site-header__inner { max-width:1180px; height:100%; margin:0 auto; padding:0 1.5rem;
+    display:flex; align-items:center; gap:1.5rem; }
+  .brand { color:var(--go); text-decoration:none; font-size:1.45rem; font-weight:500; letter-spacing:-.035em; }
+  .site-nav { display:flex; align-items:center; gap:.25rem; margin-left:auto; }
+  .site-nav a { padding:.45rem .7rem; color:var(--muted); text-decoration:none; font-size:.9rem; }
+  .site-nav a:hover, .site-nav a[aria-current="page"] { color:var(--text); }
+  .icon-button { width:34px; height:34px; display:inline-grid; place-items:center; margin-left:.25rem;
+    border:1px solid var(--line); background:var(--panel); color:var(--muted); cursor:pointer; }
+  .icon-button:hover { background:var(--panel2); color:var(--text); }
+  .wrap { max-width:1180px; margin:0 auto; padding:0 1.5rem 4rem; }
+  .hero { padding:4.5rem 0 3rem; border-bottom:1px solid var(--line); }
+  .hero__eyebrow { color:var(--go); font-size:.78rem; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
+  h1 { max-width:850px; margin:.65rem 0 1rem; font-size:clamp(2.5rem,6vw,4.7rem); line-height:1.02;
+    font-weight:500; letter-spacing:-.045em; }
+  .hero__lede { max-width:780px; margin:0; color:var(--muted); font-size:clamp(1.05rem,2vw,1.35rem); line-height:1.55; }
+  .hero__meta { display:flex; align-items:center; flex-wrap:wrap; gap:.7rem; margin-top:1.35rem; }
+  .badge { display:inline-block; background:var(--panel2); border:1px solid var(--line); padding:.25rem .65rem;
+    font-size:.78rem; color:var(--muted); }
+  .hero__actions { display:flex; flex-wrap:wrap; gap:.75rem; margin-top:2rem; }
+  .action { display:inline-flex; min-width:170px; height:48px; align-items:center; justify-content:center;
+    padding:0 1.3rem; border:1px solid var(--text); text-decoration:none; font-size:1rem; }
+  .action--dark { background:var(--text); color:var(--bg); }
+  .action--dark:hover { background:var(--muted); border-color:var(--muted); }
+  .action--light { background:var(--panel3); color:var(--text); border-color:var(--panel3); }
+  .action--light:hover { background:var(--panel2); border-color:var(--line-strong); }
+  main { padding-top:2rem; }
+  h2 { margin:0 0 .35rem; font-size:1.15rem; font-weight:500; letter-spacing:-.015em; }
+  .sub { color:var(--muted); margin:0 0 2rem; }
   .grid { display:grid; gap:1rem; }
-  .cards { grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); margin-bottom:1.25rem; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:1rem 1.1rem; }
-  .card .k { font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin-bottom:.3rem; }
-  .card .v { font-size:1.5rem; font-weight:650; }
-  .card .d { font-size:.85rem; color:var(--muted); }
+  .cards { grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); margin-bottom:1.5rem; }
+  .card { background:var(--panel); border:1px solid var(--line); padding:1.1rem 1.2rem; box-shadow:var(--shadow); }
+  .card .k { font-size:.72rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin-bottom:.45rem; }
+  .card .v { font-size:1.55rem; font-weight:500; letter-spacing:-.025em; }
+  .card .d { margin-top:.3rem; font-size:.83rem; color:var(--muted); }
   .win-go { color:var(--go); } .win-rust { color:var(--rust); }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px;
-    padding:1.1rem 1.25rem; margin-bottom:1.25rem; }
-  .panel p.note { color:var(--muted); font-size:.85rem; margin:.1rem 0 .8rem; }
-  .legend { display:flex; gap:1.25rem; font-size:.85rem; margin:.25rem 0 .5rem; color:var(--bar-label); }
-  .legend .dot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:.4rem; }
+  .panel { background:var(--panel); border:1px solid var(--line); padding:1.35rem 1.5rem; margin-bottom:1.5rem; box-shadow:var(--shadow); }
+  .panel p.note { color:var(--muted); font-size:.85rem; margin:.15rem 0 1rem; }
+  .legend { display:flex; gap:1.25rem; font-size:.85rem; margin:.5rem 0 .75rem; color:var(--bar-label); }
+  .legend .dot { display:inline-block; width:10px; height:10px; margin-right:.4rem; }
   svg { width:100%; height:auto; display:block; }
-  svg text { fill:var(--bar-label); font:12px ui-sans-serif, system-ui, sans-serif; }
+  svg text { fill:var(--bar-label); font:12px "Timeless Sans", ui-sans-serif, system-ui, sans-serif; }
   svg .val { font-weight:600; fill:var(--text); }
   svg .grid-line { stroke:var(--line); stroke-width:1; }
-  table { width:100%; border-collapse:collapse; font-size:.86rem; }
-  th, td { text-align:right; padding:.45rem .6rem; border-bottom:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; font-size:.84rem; }
+  th, td { text-align:right; padding:.65rem .6rem; border-bottom:1px solid var(--line); }
   th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; }
-  th { color:var(--muted); font-weight:600; font-size:.78rem; text-transform:uppercase; letter-spacing:.05em; }
+  th { color:var(--muted); font-weight:500; font-size:.72rem; text-transform:uppercase; letter-spacing:.055em; }
   tr:last-child td { border-bottom:none; }
-  .envgrid { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
-  .envgrid .card { padding:.7rem .9rem; }
-  .envgrid .v { font-size:1.05rem; }
-  footer { color:var(--muted); font-size:.8rem; margin-top:2rem; }
-  code { background:var(--panel2); border:1px solid var(--line); border-radius:5px; padding:.05em .4em; font-size:.85em; }
+  .envgrid { grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
+  .envgrid .card { padding:.8rem .9rem; }
+  .envgrid .v { font-size:1rem; }
+  footer { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap;
+    border-top:1px solid var(--line); margin-top:2.5rem; padding:2rem 0; color:var(--muted); font-size:.8rem; }
+  code { background:var(--panel2); border:1px solid var(--line); padding:.05em .35em; font-size:.85em; }
+  @media (max-width:640px) {
+    .site-header__inner, .wrap { padding-left:1rem; padding-right:1rem; }
+    .site-nav a:not([aria-current="page"]) { display:none; }
+    .hero { padding:3rem 0 2.25rem; }
+    .cards { grid-template-columns:1fr; }
+    .panel { padding:1.1rem .85rem; }
+    .detail-wrap { overflow-x:auto; }
+  }
 </style>
 </head>
 <body>
+<header class="site-header">
+  <div class="site-header__inner">
+    <a class="brand" href="/">Laravel Go</a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <a href="/installation">Documentation</a>
+      <a href="/benchmark/" aria-current="page">Benchmarks</a>
+      <a href="https://github.com/deonthomasgy/laravel-go">GitHub</a>
+      <button class="icon-button" id="themeBtn" type="button" aria-label="Toggle color theme">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/>
+        </svg>
+      </button>
+    </nav>
+  </div>
+</header>
+
 <div class="wrap">
-  <header>
-    <h1>Laravel Go vs Laravel for Rust</h1>
-    <span class="grow"></span>
-    <span class="badge" id="hostbadge"></span>
-    <button class="toggle" id="themeBtn">theme</button>
-  </header>
+  <section class="hero" aria-labelledby="benchmark-title">
+    <div class="hero__eyebrow">Performance benchmark</div>
+    <h1 id="benchmark-title">Laravel Go vs Laravel for Rust</h1>
+    <p class="hero__lede">A reproducible comparison of throughput, latency, memory, and CPU usage for two minimal Laravel applications.</p>
+    <div class="hero__meta">
+      <span class="badge" id="hostbadge"></span>
+      <span class="badge" id="generatedbadge"></span>
+    </div>
+    <div class="hero__actions">
+      <a class="action action--dark" href="/installation">Read the docs</a>
+      <a class="action action--light" href="https://github.com/deonthomasgy/laravel-go">View on GitHub</a>
+    </div>
+  </section>
+
+  <main>
   <p class="sub" id="sub"></p>
 
   <div class="grid cards" id="verdicts"></div>
@@ -110,11 +170,13 @@
 
   <div class="panel">
     <h2>All runs</h2>
-    <table id="detail">
-      <thead><tr><th>Framework</th><th>Scenario</th><th>Round</th><th>Conns</th>
-        <th>Requests</th><th>req/s</th><th>avg µs</th><th>p50</th><th>p90</th><th>p99</th><th>CPU %</th><th>err / non-2xx</th></tr></thead>
-      <tbody></tbody>
-    </table>
+    <div class="detail-wrap">
+      <table id="detail">
+        <thead><tr><th>Framework</th><th>Scenario</th><th>Round</th><th>Conns</th>
+          <th>Requests</th><th>req/s</th><th>avg µs</th><th>p50</th><th>p90</th><th>p99</th><th>CPU %</th><th>err / non-2xx</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
   </div>
 
   <div class="panel">
@@ -135,11 +197,13 @@
       a closed-loop generator with fixed connection counts means "speed" here is latency under offered load, not a fixed-QPS test.</p>
   </div>
 
+  </main>
+
   <footer id="foot"></footer>
 </div>
 
 <script>
-const DATA = {"generated": "2026-12-01 23:54", "host": "mintage-host-6", "env": {"os": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-44-generic", "arch": "x86_64", "cores": 8, "ram_gb": 28}, "rows": [{"app": "go", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000101086, "requests": 989591, "errors": 0, "non2xx": 0, "requests_per_second": 98958.09967215365, "avg_us": 100.26303290955556, "p50_us": 85, "p90_us": 156, "p99_us": 435, "max_us": 4146, "cpu_percent": 248.3}, {"app": "go", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000090562, "requests": 993922, "errors": 0, "non2xx": 0, "requests_per_second": 99391.29989250991, "avg_us": 99.83003998301677, "p50_us": 84, "p90_us": 156, "p99_us": 436, "max_us": 4329, "cpu_percent": 248.7}, {"app": "go", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000207117, "requests": 1510073, "errors": 0, "non2xx": 0, "requests_per_second": 151004.17244688154, "avg_us": 330.29280372538284, "p50_us": 217, "p90_us": 746, "p99_us": 1691, "max_us": 7678, "cpu_percent": 280.1}, {"app": "go", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000415685, "requests": 1533519, "errors": 0, "non2xx": 0, "requests_per_second": 153345.52565651675, "avg_us": 325.28060950011053, "p50_us": 213, "p90_us": 735, "p99_us": 1674, "max_us": 7080, "cpu_percent": 282.5}, {"app": "go", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001122565, "requests": 2226447, "errors": 0, "non2xx": 0, "requests_per_second": 148418.69269134928, "avg_us": 672.9310223867893, "p50_us": 419, "p90_us": 1639, "p99_us": 3254, "max_us": 12505, "cpu_percent": 294.7}, {"app": "go", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000996819, "requests": 2198767, "errors": 0, "non2xx": 0, "requests_per_second": 146574.72610187347, "avg_us": 681.3611987991452, "p50_us": 427, "p90_us": 1661, "p99_us": 3266, "max_us": 11794, "cpu_percent": 293.5}, {"app": "go", "event": "memory", "idle_rss_kb": 12972, "peak_rss_kb": 16492, "binary_mb": 10, "threads_after_load": 19}, {"app": "rust", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000094498, "requests": 817017, "errors": 0, "non2xx": 0, "requests_per_second": 81700.92794257113, "avg_us": 121.64071861417817, "p50_us": 109, "p90_us": 180, "p99_us": 459, "max_us": 4405, "cpu_percent": 239.9}, {"app": "rust", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000109778, "requests": 792256, "errors": 0, "non2xx": 0, "requests_per_second": 79224.73028675585, "avg_us": 125.451635582438, "p50_us": 113, "p90_us": 185, "p99_us": 477, "max_us": 3681, "cpu_percent": 238.5}, {"app": "rust", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000192965, "requests": 1193043, "errors": 0, "non2xx": 0, "requests_per_second": 119301.99788899774, "avg_us": 418.2940229312774, "p50_us": 368, "p90_us": 708, "p99_us": 1468, "max_us": 5671, "cpu_percent": 322.3}, {"app": "rust", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000146699, "requests": 1211529, "errors": 0, "non2xx": 0, "requests_per_second": 121151.12272514473, "avg_us": 411.9386164095123, "p50_us": 361, "p90_us": 697, "p99_us": 1449, "max_us": 5366, "cpu_percent": 321.2}, {"app": "rust", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001207172, "requests": 1933093, "errors": 0, "non2xx": 0, "requests_per_second": 128862.4960535276, "avg_us": 775.1657395686602, "p50_us": 686, "p90_us": 1327, "p99_us": 2613, "max_us": 10641, "cpu_percent": 345.1}, {"app": "rust", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000347517, "requests": 1966161, "errors": 0, "non2xx": 0, "requests_per_second": 131074.36329536606, "avg_us": 762.0664548833997, "p50_us": 671, "p90_us": 1307, "p99_us": 2584, "max_us": 11885, "cpu_percent": 343.9}, {"app": "rust", "event": "memory", "idle_rss_kb": 20588, "peak_rss_kb": 25112, "binary_mb": 29, "threads_after_load": 10}]};
+const DATA = {"generated": "2026-12-02 06:16", "host": "mintage-host-6", "env": {"os": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-44-generic", "arch": "x86_64", "cores": 8, "ram_gb": 28}, "rows": [{"app": "go", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000101086, "requests": 989591, "errors": 0, "non2xx": 0, "requests_per_second": 98958.09967215365, "avg_us": 100.26303290955556, "p50_us": 85, "p90_us": 156, "p99_us": 435, "max_us": 4146, "cpu_percent": 248.3}, {"app": "go", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000090562, "requests": 993922, "errors": 0, "non2xx": 0, "requests_per_second": 99391.29989250991, "avg_us": 99.83003998301677, "p50_us": 84, "p90_us": 156, "p99_us": 436, "max_us": 4329, "cpu_percent": 248.7}, {"app": "go", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000207117, "requests": 1510073, "errors": 0, "non2xx": 0, "requests_per_second": 151004.17244688154, "avg_us": 330.29280372538284, "p50_us": 217, "p90_us": 746, "p99_us": 1691, "max_us": 7678, "cpu_percent": 280.1}, {"app": "go", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000415685, "requests": 1533519, "errors": 0, "non2xx": 0, "requests_per_second": 153345.52565651675, "avg_us": 325.28060950011053, "p50_us": 213, "p90_us": 735, "p99_us": 1674, "max_us": 7080, "cpu_percent": 282.5}, {"app": "go", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001122565, "requests": 2226447, "errors": 0, "non2xx": 0, "requests_per_second": 148418.69269134928, "avg_us": 672.9310223867893, "p50_us": 419, "p90_us": 1639, "p99_us": 3254, "max_us": 12505, "cpu_percent": 294.7}, {"app": "go", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000996819, "requests": 2198767, "errors": 0, "non2xx": 0, "requests_per_second": 146574.72610187347, "avg_us": 681.3611987991452, "p50_us": 427, "p90_us": 1661, "p99_us": 3266, "max_us": 11794, "cpu_percent": 293.5}, {"app": "go", "event": "memory", "idle_rss_kb": 12972, "peak_rss_kb": 16492, "binary_mb": 10, "threads_after_load": 19}, {"app": "rust", "scenario": "light", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000094498, "requests": 817017, "errors": 0, "non2xx": 0, "requests_per_second": 81700.92794257113, "avg_us": 121.64071861417817, "p50_us": 109, "p90_us": 180, "p99_us": 459, "max_us": 4405, "cpu_percent": 239.9}, {"app": "rust", "scenario": "light", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 10, "wall_seconds": 10.000109778, "requests": 792256, "errors": 0, "non2xx": 0, "requests_per_second": 79224.73028675585, "avg_us": 125.451635582438, "p50_us": 113, "p90_us": 185, "p99_us": 477, "max_us": 3681, "cpu_percent": 238.5}, {"app": "rust", "scenario": "medium", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000192965, "requests": 1193043, "errors": 0, "non2xx": 0, "requests_per_second": 119301.99788899774, "avg_us": 418.2940229312774, "p50_us": 368, "p90_us": 708, "p99_us": 1468, "max_us": 5671, "cpu_percent": 322.3}, {"app": "rust", "scenario": "medium", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 50, "wall_seconds": 10.000146699, "requests": 1211529, "errors": 0, "non2xx": 0, "requests_per_second": 121151.12272514473, "avg_us": 411.9386164095123, "p50_us": 361, "p90_us": 697, "p99_us": 1449, "max_us": 5366, "cpu_percent": 321.2}, {"app": "rust", "scenario": "heavy", "round": 1, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.001207172, "requests": 1933093, "errors": 0, "non2xx": 0, "requests_per_second": 128862.4960535276, "avg_us": 775.1657395686602, "p50_us": 686, "p90_us": 1327, "p99_us": 2613, "max_us": 10641, "cpu_percent": 345.1}, {"app": "rust", "scenario": "heavy", "round": 2, "url": "http://127.0.0.1:18000/", "concurrency": 100, "wall_seconds": 15.000347517, "requests": 1966161, "errors": 0, "non2xx": 0, "requests_per_second": 131074.36329536606, "avg_us": 762.0664548833997, "p50_us": 671, "p90_us": 1307, "p99_us": 2584, "max_us": 11885, "cpu_percent": 343.9}, {"app": "rust", "event": "memory", "idle_rss_kb": 20588, "peak_rss_kb": 25112, "binary_mb": 29, "threads_after_load": 10}]};
 const GO = "go", RUST = "rust";
 const NAMES = { [GO]: "Laravel Go", [RUST]: "Laravel for Rust" };
 const SCEN = ["light", "medium", "heavy"];
@@ -217,7 +281,8 @@ function verdictCards() {
 }
 
 /* ---- render everything ---- */
-document.getElementById("hostbadge").textContent = DATA.host;
+document.getElementById("hostbadge").textContent = `Host · ${DATA.host}`;
+document.getElementById("generatedbadge").textContent = `Generated ${DATA.generated}`;
 const e = DATA.env;
 document.getElementById("sub").textContent =
   `Microbenchmark of the two Laravel frameworks — Go vs Rust — run on ${DATA.host}` +
