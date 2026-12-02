@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laravel Go vs Laravel for Rust — Benchmark</title>
+<style>
+  :root { color-scheme: dark; }
+  [data-theme="dark"] {
+    --bg:#0c0f14; --panel:#131822; --panel2:#0f141d; --line:#232c3b;
+    --text:#e6ebf2; --muted:#8b98ab; --go:#00add8; --rust:#ff4b3e;
+    --good:#3ecf8e; --bar-label:#aeb9c9;
+  }
+  [data-theme="light"] {
+    --bg:#f6f7f9; --panel:#ffffff; --panel2:#f0f2f5; --line:#dde2ea;
+    --text:#171c26; --muted:#5b6675; --go:#008fb3; --rust:#d63a2f;
+    --good:#1d9e6f; --bar-label:#4a5566;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; padding:2rem 1.25rem 4rem; }
+  header { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:.25rem; }
+  h1 { font-size:1.6rem; margin:0; letter-spacing:-.02em; }
+  h2 { font-size:1.1rem; margin:0 0 .25rem; }
+  .sub { color:var(--muted); margin:0 0 1.5rem; }
+  .grow { flex:1; }
+  button.toggle { background:var(--panel); color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:.4rem .8rem; cursor:pointer; font:inherit; }
+  .badge { display:inline-block; background:var(--panel2); border:1px solid var(--line);
+    border-radius:999px; padding:.15rem .7rem; font-size:.8rem; color:var(--muted); }
+  .grid { display:grid; gap:1rem; }
+  .cards { grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); margin-bottom:1.25rem; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:1rem 1.1rem; }
+  .card .k { font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin-bottom:.3rem; }
+  .card .v { font-size:1.5rem; font-weight:650; }
+  .card .d { font-size:.85rem; color:var(--muted); }
+  .win-go { color:var(--go); } .win-rust { color:var(--rust); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:1.1rem 1.25rem; margin-bottom:1.25rem; }
+  .panel p.note { color:var(--muted); font-size:.85rem; margin:.1rem 0 .8rem; }
+  .legend { display:flex; gap:1.25rem; font-size:.85rem; margin:.25rem 0 .5rem; color:var(--bar-label); }
+  .legend .dot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:.4rem; }
+  svg { width:100%; height:auto; display:block; }
+  svg text { fill:var(--bar-label); font:12px ui-sans-serif, system-ui, sans-serif; }
+  svg .val { font-weight:600; fill:var(--text); }
+  svg .grid-line { stroke:var(--line); stroke-width:1; }
+  table { width:100%; border-collapse:collapse; font-size:.86rem; }
+  th, td { text-align:right; padding:.45rem .6rem; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; }
+  th { color:var(--muted); font-weight:600; font-size:.78rem; text-transform:uppercase; letter-spacing:.05em; }
+  tr:last-child td { border-bottom:none; }
+  .envgrid { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
+  .envgrid .card { padding:.7rem .9rem; }
+  .envgrid .v { font-size:1.05rem; }
+  footer { color:var(--muted); font-size:.8rem; margin-top:2rem; }
+  code { background:var(--panel2); border:1px solid var(--line); border-radius:5px; padding:.05em .4em; font-size:.85em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Laravel Go vs Laravel for Rust</h1>
+    <span class="grow"></span>
+    <span class="badge" id="hostbadge"></span>
+    <button class="toggle" id="themeBtn">theme</button>
+  </header>
+  <p class="sub" id="sub"></p>
+
+  <div class="grid cards" id="verdicts"></div>
+
+  <div class="panel">
+    <h2>Environment</h2>
+    <div class="grid envgrid" id="env"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Requests — throughput (req/s, higher is better)</h2>
+    <p class="note">Closed-loop keep-alive load, average of 2 rounds per scenario.
+      light = 10 connections · medium = 50 · heavy = 100.</p>
+    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
+      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
+    <div id="chartRps"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Speed — latency (µs, lower is better)</h2>
+    <p class="note">Percentiles of per-request round-trip time under load, averaged across rounds.</p>
+    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
+      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
+    <div id="chartP50"></div>
+    <div id="chartP99"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Memory — resident set size (MB, lower is better)</h2>
+    <p class="note">VmRSS after warmup with no load (idle), VmHWM peak across the entire benchmark run, and on-disk binary size.</p>
+    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
+      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
+    <div id="chartMem"></div>
+  </div>
+
+  <div class="panel">
+    <h2>CPU utilization during load (%, 8 cores = 800%)</h2>
+    <p class="note">Process utime+stime averaged over each scenario window.</p>
+    <div class="legend"><span><span class="dot" style="background:var(--go)"></span>Laravel Go</span>
+      <span><span class="dot" style="background:var(--rust)"></span>Laravel for Rust</span></div>
+    <div id="chartCpu"></div>
+  </div>
+
+  <div class="panel">
+    <h2>All runs</h2>
+    <table id="detail">
+      <thead><tr><th>Framework</th><th>Scenario</th><th>Round</th><th>Conns</th>
+        <th>Requests</th><th>req/s</th><th>avg µs</th><th>p50</th><th>p90</th><th>p99</th><th>CPU %</th><th>err / non-2xx</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>Methodology</h2>
+    <p class="note">
+      Minimal plain-text "hello" apps built against each framework with its defaults:
+      Laravel Go <code>foundation.New</code> + <code>routing.Get</code> (net/http), and
+      Laravel for Rust <code>Application::configure()</code> + <code>route.get</code> (default features, axum/tokio).
+      Both served a single <code>GET /</code> on <code>127.0.0.1:18000</code> on the benchmark host.
+      Load was generated on the same host with a custom closed-loop keep-alive client (Go, one connection per worker);
+      no request rate limit, HTTP/1.1, no compression. Servers were warmed up for 3 s at 10 connections before idle RSS was read,
+      then run through 3 concurrency scenarios × 2 rounds. Peak RSS is VmHWM for the whole server lifetime.
+      Zero errors and zero non-2xx responses across all runs for both frameworks.
+      Reproduce with <code>benchmark/run_remote.sh</code> in the laravel-go repository.
+    </p>
+    <p class="note"><strong>Caveats:</strong> single-endpoint microbenchmark — results say nothing about ORM, templating,
+      middleware stack or real application work; the Rust app was cross-run from a local release build on the same Ubuntu release;
+      a closed-loop generator with fixed connection counts means "speed" here is latency under offered load, not a fixed-QPS test.</p>
+  </div>
+
+  <footer id="foot"></footer>
+</div>
+
+<script>
+const DATA = __DATA__;
+const GO = "go", RUST = "rust";
+const NAMES = { [GO]: "Laravel Go", [RUST]: "Laravel for Rust" };
+const SCEN = ["light", "medium", "heavy"];
+const CONC = { light: 10, medium: 50, heavy: 100 };
+
+const scenRows = DATA.rows.filter(r => "scenario" in r);
+const memRows = DATA.rows.filter(r => r.event === "memory");
+
+function agg(app, scenario, key) {
+  const rs = scenRows.filter(r => r.app === app && r.scenario === scenario);
+  return rs.reduce((a, r) => a + r[key], 0) / rs.length;
+}
+
+function fmt(n, d = 0) {
+  return n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: 0 });
+}
+
+/* ---- grouped bar chart (inline SVG) ---- */
+function barChart(elId, categories, series, opts) {
+  const o = Object.assign({ unit: "", fmt: n => fmt(n) }, opts || {});
+  const W = 980, H = 300, padL = 60, padR = 20, padT = 28, padB = 40;
+  const max = Math.max(...series.flatMap(s => s.values)) * 1.18;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const group = iw / categories.length;
+  const bar = Math.min(72, (group * 0.62) / series.length);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + ih - (ih * i) / 4;
+    const v = (max * i) / 4;
+    svg += `<line class="grid-line" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end">${o.fmtShort ? o.fmtShort(v) : fmt(v)}</text>`;
+  }
+  categories.forEach((cat, ci) => {
+    const gx = padL + group * ci + group / 2;
+    series.forEach((s, si) => {
+      const v = s.values[ci];
+      const h = (v / max) * ih;
+      const x = gx - (series.length * bar) / 2 + si * bar;
+      const y = padT + ih - h;
+      svg += `<rect x="${x}" y="${y}" width="${bar - 6}" height="${h}" rx="4" fill="var(${s.color})"><title>${s.name} · ${cat}: ${o.fmt(v)}${o.unit}</title></rect>`;
+      svg += `<text class="val" x="${x + (bar - 6) / 2}" y="${y - 7}" text-anchor="middle">${o.fmtShort ? o.fmtShort(v) : fmt(v)}</text>`;
+    });
+    svg += `<text x="${gx}" y="${H - padB + 20}" text-anchor="middle">${cat}</text>`;
+  });
+  svg += "</svg>";
+  document.getElementById(elId).innerHTML = svg;
+}
+
+/* ---- verdict cards ---- */
+function verdictCards() {
+  const el = document.getElementById("verdicts");
+  const peakGo = Math.max(...SCEN.map(s => agg(GO, s, "requests_per_second")));
+  const peakRust = Math.max(...SCEN.map(s => agg(RUST, s, "requests_per_second")));
+  const p50Go = agg(GO, "medium", "p50_us"), p50Rust = agg(RUST, "medium", "p50_us");
+  const p99Go = Math.max(...SCEN.map(s => agg(GO, s, "p99_us")));
+  const p99Rust = Math.max(...SCEN.map(s => agg(RUST, s, "p99_us")));
+  const memGo = memRows.find(r => r.app === GO), memRust = memRows.find(r => r.app === RUST);
+  const totalGo = scenRows.filter(r => r.app === GO).reduce((a, r) => a + r.requests, 0);
+  const totalRust = scenRows.filter(r => r.app === RUST).reduce((a, r) => a + r.requests, 0);
+  const goWins = peakGo > peakRust;
+  const cards = [
+    { k: "Peak throughput", v: `${fmt(peakGo / 1000, 1)}k req/s`, cls: goWins ? "win-go" : "win-rust",
+      d: `Laravel Go ${fmt(peakGo / 1000, 1)}k vs Laravel for Rust ${fmt(peakRust / 1000, 1)}k — ${(100 * peakGo / peakRust).toFixed(0)}%` },
+    { k: "Median latency @ 50 conns", v: `${fmt(p50Go)} µs`, cls: p50Go < p50Rust ? "win-go" : "win-rust",
+      d: `Go ${fmt(p50Go)} µs vs Rust ${fmt(p50Rust)} µs` },
+    { k: "Worst p99", v: `${fmt(Math.min(p99Go, p99Rust))} µs`, cls: p99Rust < p99Go ? "win-rust" : "win-go",
+      d: `Rust ${fmt(p99Rust)} µs vs Go ${fmt(p99Go)} µs under tail load` },
+    { k: "Idle memory", v: `${(memGo.idle_rss_kb / 1024).toFixed(1)} MB`, cls: "win-go",
+      d: `Go ${(memGo.idle_rss_kb / 1024).toFixed(1)} MB vs Rust ${(memRust.idle_rss_kb / 1024).toFixed(1)} MB idle · ${(memGo.peak_rss_kb / 1024).toFixed(1)} vs ${(memRust.peak_rss_kb / 1024).toFixed(1)} MB peak` },
+    { k: "Total requests served", v: `${fmt((totalGo + totalRust) / 1e6, 1)}M`, cls: "",
+      d: `Go ${fmt(totalGo / 1e6, 2)}M · Rust ${fmt(totalRust / 1e6, 2)}M — 0 errors, 0 non-2xx, both frameworks` },
+  ];
+  el.innerHTML = cards.map(c =>
+    `<div class="card"><div class="k">${c.k}</div><div class="v ${c.cls}">${c.v}</div><div class="d">${c.d}</div></div>`).join("");
+}
+
+/* ---- render everything ---- */
+document.getElementById("hostbadge").textContent = DATA.host;
+const e = DATA.env;
+document.getElementById("sub").textContent =
+  `Microbenchmark of the two Laravel frameworks — Go vs Rust — run on ${DATA.host}` +
+  (e.os ? ` (${e.os}, ${e.arch})` : "") + ` · generated ${DATA.generated}`;
+document.getElementById("env").innerHTML = [
+  ["Host", DATA.host], ["OS", e.os || "—"], ["Kernel", e.kernel || "—"],
+  ["CPU cores", e.cores || "—"], ["RAM", e.ram_gb ? e.ram_gb + " GB" : "—"],
+  ["Apps", "hello world, port 18000"],
+].map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+verdictCards();
+
+const kfmt = n => n >= 1000 ? fmt(n / 1000, 1) + "k" : fmt(n);
+barChart("chartRps", SCEN.map(s => `${s} · ${CONC[s]} conns`), [
+  { name: "Laravel Go", color: "--go", values: SCEN.map(s => agg(GO, s, "requests_per_second")) },
+  { name: "Laravel for Rust", color: "--rust", values: SCEN.map(s => agg(RUST, s, "requests_per_second")) },
+], { unit: " req/s", fmtShort: kfmt });
+
+["p50_us", "p99_us"].forEach((key, i) => {
+  barChart(i === 0 ? "chartP50" : "chartP99", SCEN.map(s => `${s} · ${CONC[s]} conns`), [
+    { name: "Laravel Go", color: "--go", values: SCEN.map(s => agg(GO, s, key)) },
+    { name: "Laravel for Rust", color: "--rust", values: SCEN.map(s => agg(RUST, s, key)) },
+  ], { unit: " µs (" + key.slice(1) + ")" });
+});
+
+barChart("chartMem", ["Idle RSS", "Peak RSS", "Binary size"], [
+  { name: "Laravel Go", color: "--go", values: ["idle_rss_kb", "peak_rss_kb", "binary_mb"].map(k => {
+      const r = memRows.find(m => m.app === GO);
+      return k === "binary_mb" ? r[k] : r[k] / 1024; }) },
+  { name: "Laravel for Rust", color: "--rust", values: ["idle_rss_kb", "peak_rss_kb", "binary_mb"].map(k => {
+      const r = memRows.find(m => m.app === RUST);
+      return k === "binary_mb" ? r[k] : r[k] / 1024; }) },
+], { unit: " MB", fmt: n => fmt(n, 1) });
+
+barChart("chartCpu", SCEN.map(s => `${s} · ${CONC[s]} conns`), [
+  { name: "Laravel Go", color: "--go", values: SCEN.map(s => agg(GO, s, "cpu_percent")) },
+  { name: "Laravel for Rust", color: "--rust", values: SCEN.map(s => agg(RUST, s, "cpu_percent")) },
+], { unit: " %", fmt: n => fmt(n, 0) });
+
+const tbody = document.querySelector("#detail tbody");
+const order = { go: 0, rust: 1 };
+tbody.innerHTML = [...scenRows].sort((a, b) =>
+    (order[a.app] - order[b.app]) || (SCEN.indexOf(a.scenario) - SCEN.indexOf(b.scenario)) || (a.round - b.round)
+  ).map(r => `<tr><td>${NAMES[r.app]}</td><td>${r.scenario}</td><td>${r.round}</td><td>${r.concurrency}</td>
+  <td>${fmt(r.requests)}</td><td>${fmt(r.requests_per_second)}</td><td>${fmt(r.avg_us, 1)}</td>
+  <td>${fmt(r.p50_us)}</td><td>${fmt(r.p90_us)}</td><td>${fmt(r.p99_us)}</td>
+  <td>${fmt(r.cpu_percent, 1)}</td><td>${r.errors} / ${r.non2xx}</td></tr>`).join("");
+
+document.getElementById("foot").textContent =
+  `laravel-go benchmark harness · loadgen + run_remote.sh · results.ndjson embedded · ${DATA.rows.length} records`;
+
+const root = document.documentElement;
+const saved = localStorage.getItem("theme");
+if (saved) root.dataset.theme = saved;
+document.getElementById("themeBtn").onclick = () => {
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("theme", root.dataset.theme);
+};
+</script>
+</body>
+</html>

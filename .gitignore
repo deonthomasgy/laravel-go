@@ -3,6 +3,11 @@
 /dist/
 *.test
 
+# Benchmark build artifacts and screenshots
+/benchmark/out/
+/benchmark/rustapp/target/
+/benchmark/*.png
+
 # Documentation site
 /node_modules/
 /docs/.vitepress/cache/

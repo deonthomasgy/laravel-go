@@ -57,6 +57,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Documentation', link: '/installation' },
+      { text: 'Benchmarks', link: '/benchmark/' },
       { text: 'GitHub', link: 'https://github.com/deonthomasgy/laravel-go' },
     ],
 
