@@ -1,0 +1,4 @@
+Laravel Go is an independent Go implementation inspired by the Laravel
+framework and derived from the behavior of the MIT-licensed Laravel for Rust
+framework. Laravel is a trademark of Laravel Holdings Inc. This project is
+not affiliated with or endorsed by Laravel Holdings Inc.
