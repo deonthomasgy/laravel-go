@@ -2,6 +2,11 @@
 /bin/
 /dist/
 *.test
+
+# Documentation site
+/node_modules/
+/docs/.vitepress/cache/
+/docs/.vitepress/dist/
 *.out
 coverage.*
 
@@ -14,3 +19,6 @@ coverage.*
 .idea/
 .vscode/
 .DS_Store
+
+# Local Netlify folder
+.netlify
