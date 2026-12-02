@@ -16,7 +16,7 @@ This project is not affiliated with or endorsed by Laravel Holdings Inc. See [NO
 From a checkout:
 
 ```bash
-go install ./cmd/laravel
+go install github.com/deonthomasgy/laravel-go/cmd/laravel@latest
 ```
 
 Ensure `$(go env GOPATH)/bin` is available on your `PATH`.
@@ -122,7 +122,7 @@ go test ./...
 7. Authentication and authorization
 8. Inertia and frontend integration
 
-See [docs/architecture.md](docs/architecture.md) for the design direction and [docs/roadmap.md](docs/roadmap.md) for the planned delivery sequence.
+See the [documentation](docs/README.md) for installation and usage guides, [docs/architecture.md](docs/architecture.md) for the design direction, and [docs/roadmap.md](docs/roadmap.md) for the planned delivery sequence.
 
 ## License
 
