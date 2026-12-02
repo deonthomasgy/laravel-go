@@ -17,6 +17,8 @@ npm ci
 npm run docs:dev
 ```
 
+The documentation covers every topic in the Laravel reference navigation. Subsystems that are not implemented yet are clearly marked as planned. Source documentation is in [`docs`](docs/README.md).
+
 ## Requirements
 
 - Go 1.27 or later
