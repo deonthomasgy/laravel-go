@@ -8,7 +8,7 @@ This project is not affiliated with or endorsed by Laravel Holdings Inc. See [NO
 
 ## Requirements
 
-- Go 1.24 or later
+- Go 1.27 or later
 - Git
 
 ## Install the CLI
